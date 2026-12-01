@@ -68,6 +68,41 @@ async def test_consume_two_buckets() -> None:
 
 
 @pytest.mark.asyncio
+async def test_data_quota_is_a_separate_counter() -> None:
+    """数据查询用自己的 action 与日上限，不与聊天的 50 次共用。"""
+    limiter = FakeLimiter()
+    ticket = await AiQuota(limiter, settings()).acquire_data(7)
+
+    assert ticket is not None
+    assert len(ticket.buckets) == 1, "只限日次数，不再叠分钟窗口"
+    assert ticket.buckets[0].maximum == 20
+    assert limiter.consumed[0][:3] == ("ai", "data", 7)
+
+
+@pytest.mark.asyncio
+async def test_data_quota_limit_message() -> None:
+    limiter = FakeLimiter(deny="day")
+    with pytest.raises(BusinessError) as error:
+        await AiQuota(limiter, settings()).acquire_data(1)
+
+    assert error.value.code == 429
+    assert error.value.message.startswith("今日数据查询次数已用完（每日 20 次）")
+    # 说清楚"普通聊天不受影响"，否则用户会以为整个 AI 都不能用了。
+    assert "普通聊天不受影响" in error.value.message
+
+
+@pytest.mark.asyncio
+async def test_data_quota_admin_is_exempt_and_refundable() -> None:
+    limiter = FakeLimiter()
+    quota = AiQuota(limiter, settings())
+    assert await quota.acquire_data(1, is_admin=True) is None
+
+    ticket = await quota.acquire_data(2)
+    await quota.refund_data(ticket)
+    assert limiter.refunded[0][:3] == ("ai", "data", 2)
+
+
+@pytest.mark.asyncio
 async def test_admin_is_exempt() -> None:
     limiter = FakeLimiter()
     assert await AiQuota(limiter, settings()).acquire(1, is_admin=True) is None

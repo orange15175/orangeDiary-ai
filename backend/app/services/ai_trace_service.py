@@ -44,8 +44,35 @@ def trace_row(trace: AiChatTrace) -> dict[str, Any]:
         "degraded": trace.degraded,
         "knowledgeDomain": trace.knowledge_domain,
         "totalMs": trace.total_ms,
+        # 数据查询旁路：为空表示这一次没走 text-to-SQL。
+        "dataKind": trace.data_kind,
+        "dataStatus": trace.data_status,
+        "catalogVersion": trace.catalog_version,
+        "promptVersion": trace.prompt_version,
+        "rowCount": trace.row_count,
+        "generateMs": trace.generate_ms,
+        "executeMs": trace.execute_ms,
+        "failureCode": trace.failure_code,
+        "dataTables": trace.data_tables,
         "createdAt": trace.created_at.isoformat() if trace.created_at else None,
     }
+
+
+def _clip(value: Any, limit: int) -> str | None:
+    """追踪表只放短码。截断而不是报错：追踪是旁路，不能因为写不进去影响回答。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text[:limit] if text else None
+
+
+def _int_or_none(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class AiChatTraceService:
@@ -67,7 +94,9 @@ class AiChatTraceService:
         degraded: str | None,
         total_ms: int | None,
         knowledge_domain: str | None = None,
+        data_trace: dict[str, Any] | None = None,
     ) -> None:
+        info = data_trace or {}
         self._db.add(
             AiChatTrace(
                 trace_id=trace_id,
@@ -82,6 +111,15 @@ class AiChatTraceService:
                 degraded=degraded,
                 total_ms=total_ms,
                 knowledge_domain=knowledge_domain,
+                data_kind=_clip(info.get("kind"), 16),
+                data_status=_clip(info.get("status"), 16),
+                catalog_version=_clip(info.get("catalogVersion"), 32),
+                prompt_version=_clip(info.get("promptVersion"), 32),
+                row_count=_int_or_none(info.get("rowCount")),
+                generate_ms=_int_or_none(info.get("generateMs")),
+                execute_ms=_int_or_none(info.get("executeMs")),
+                failure_code=_clip(info.get("failureCode"), 64),
+                data_tables=_clip(info.get("tables"), 128),
                 created_at=datetime.now(),
             )
         )

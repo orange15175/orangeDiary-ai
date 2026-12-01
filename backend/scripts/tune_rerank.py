@@ -42,15 +42,15 @@ def load_dump(path: Path) -> tuple[dict, list[float], list[float]]:
     return body["questions"], [], []
 
 
-def run_inference(args) -> tuple[dict, list[float], list[float], dict]:
+def run_inference(args, questions: list[dict]) -> tuple[dict, list[float], list[float], dict]:
     """跑一遍不过滤的检索，拿到每个候选的 rerank 分数。"""
     reranker = LocalReranker(args.model_path, max_length=args.max_length, batch_size=args.candidates)
     service = RetrievalService(
         collection=args.collection,
-        # 与 evaluate.py 一致：只扫营养域的分域索引。
-        bm25_path=ROOT / "knowledge" / "index" / "bm25" / f"nutrition.{args.index_version}.json",
+        # 与 evaluate.py 一致：只扫当前域的分域索引。
+        bm25_path=ROOT / "knowledge" / "index" / "bm25" / f"{args.domain}.{args.index_version}.json",
         index_manifest_path=ROOT / "knowledge" / "index" / "manifest.json",
-        domain="nutrition",
+        domain=args.domain,
         top_k=args.candidates,
         # 门槛设 0：让每个候选都带着分数返回，扫阈值时再按需裁剪。
         rerank_min_score=0.0,
@@ -65,7 +65,7 @@ def run_inference(args) -> tuple[dict, list[float], list[float], dict]:
     total_ms: list[float] = []
     degraded: dict = {}
     try:
-        for question in load_questions():
+        for question in questions:
             outcome = service.search(question["query"], top_k=args.candidates)
             degraded = outcome.degraded
             rerank_ms.append(outcome.timings.get("rerank_ms", 0.0))
@@ -188,9 +188,25 @@ def main() -> int:
         help="直接复用已落盘的分数重扫阈值（改阈值不必重跑模型）",
     )
     parser.add_argument("--details", action="store_true", help="打印最优阈值下的失败明细")
+    parser.add_argument(
+        "--domain", choices=["nutrition", "cooking"], default="nutrition",
+        help="只扫描该域的分域索引与题目；两域共用阈值会掩盖差异（缺陷 #8）",
+    )
+    parser.add_argument(
+        "--split", choices=["tune", "holdout"], default="tune",
+        help="只扫 split=tune 的题：留出集参与调参后就不能再叫留出集",
+    )
     args = parser.parse_args()
 
-    questions = load_questions()
+    # 评估集现在混着 nutrition 与 cooking：不筛域会把菜谱题按营养索引跑，
+    # 全失败后再拉低阈值，等于用错误数据调参。
+    questions = [
+        q
+        for q in load_questions()
+        if q.get("split", "tune") == args.split
+        and q.get("knowledge_domain", "nutrition") == args.domain
+    ]
+    print(f"域 {args.domain} / split {args.split}：{len(questions)} 题")
     for warning in validate_annotations(questions, load_all_chunks()):
         print(f"[标注自检] {warning}", file=sys.stderr)
 
@@ -199,7 +215,7 @@ def main() -> int:
         print(f"\n复用 {args.from_dump}（{len(collected)} 题）\n")
         return sweep(questions, collected, args)
 
-    collected, rerank_ms, total_ms, degraded = run_inference(args)
+    collected, rerank_ms, total_ms, degraded = run_inference(args, questions)
     print(
         f"\n候选 {args.candidates} / max_length {args.max_length} / {degraded}："
         f"rerank P50 {statistics.median(rerank_ms):.0f}ms，"

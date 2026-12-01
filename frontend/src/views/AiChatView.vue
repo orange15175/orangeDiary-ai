@@ -2,9 +2,18 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { showFailToast, showSuccessToast } from "vant";
 import AppBottomNav from "../components/AppBottomNav.vue";
+import ChangePreviewCard from "../components/ChangePreviewCard.vue";
+import DataResultCard from "../components/DataResultCard.vue";
 import UserAvatar from "../components/UserAvatar.vue";
 import { useAuthStore } from "../stores/auth";
-import { chatStream, chatWithAi, fetchAiHistory } from "../api/ai";
+import {
+  chatStream,
+  chatWithAi,
+  fetchActiveDietTask,
+  fetchAiHistory,
+  fetchMessageResult,
+  resumeDietTask,
+} from "../api/ai";
 import { createDietRecord } from "../api/diet";
 import { createExercise, previewExercise } from "../api/health";
 import { submitIdempotently } from "../api/idempotency";
@@ -32,6 +41,10 @@ watch(() => [messages.value.length, sending.value], async () => {
   conversationEnd.value?.scrollIntoView({ block: "end", behavior: "auto" });
 });
 const dietPreview = ref(null);
+// 绑定到服务端任务时才有值：有它只走 resume，没有则走旧的直接保存接口。
+const dietTask = ref(null);
+// 运动任务与饮食任务各持一个：两类待办可以同时存在，卡片互不覆盖。
+const exerciseTask = ref(null);
 const exercisePreview = ref(null);
 const foodId = ref(null);
 const exerciseId = ref(null);
@@ -124,10 +137,18 @@ const hasStreamingText = computed(() => {
 });
 
 function applyAction(result) {
-  if (result?.action === "confirm_diet_record" && result.recordPreview)
-    openDiet(result.recordPreview);
-  if (result?.action === "confirm_exercise_record" && result.exercisePreview)
-    openExercise(result.exercisePreview);
+  // 任务只绑定到同类卡片：饮食卡不拿运动任务号，反之亦然。
+  const task = result?.task;
+  const kind = task?.taskType || result?.taskType || "";
+  if (result?.action === "confirm_diet_record") {
+    // 旧卡没有 task 字段：仍然走 createDietRecord，不能和新路径混用。
+    dietTask.value = kind === "diet_record" ? task : null;
+    if (result.recordPreview) openDiet(result.recordPreview);
+  }
+  if (result?.action === "confirm_exercise_record") {
+    exerciseTask.value = kind === "exercise_record" ? task : null;
+    if (result.exercisePreview) openExercise(result.exercisePreview);
+  }
 }
 
 function stopStreaming() {
@@ -138,13 +159,23 @@ async function send(text = message.value) {
   const question = text.trim();
   if (!question || sending.value || loadingHistory.value) return;
   dietPreview.value = null;
+  dietTask.value = null;
   exercisePreview.value = null;
+  exerciseTask.value = null;
   messages.value.push({ role: "user", content: question });
   message.value = "";
   requestError.value = "";
   sending.value = true;
   // 先占位再接收：否则用户要等到第一段文字到达才看到"我在回答"
-  messages.value.push({ role: "assistant", content: "", sources: [], knowledgeStatus: "", pending: true });
+  messages.value.push({
+    role: "assistant",
+    content: "",
+    sources: [],
+    knowledgeStatus: "",
+    dataResult: null,
+    changePreview: null,
+    pending: true,
+  });
   const target = messages.value[messages.value.length - 1];
   streamController = new AbortController();
   let streamed = false;
@@ -162,8 +193,18 @@ async function send(text = message.value) {
       onKnowledge: (status) => {
         target.knowledgeStatus = status || "";
       },
+      onData: (data) => {
+        // 结果事件先于正文到达：先渲染表格，用户不用等一句话读完才看到数据。
+        target.dataResult = data || null;
+      },
+      onChange: (preview) => {
+        // 变更卡同理：先出卡，正文只说明改了什么，写入要等用户点确认。
+        target.changePreview = preview || null;
+      },
     });
     if (!result?.reply) throw new Error("AI 返回了空回答");
+    target.dataResult = result.dataResult || target.dataResult || null;
+    target.changePreview = result.changePreview || target.changePreview || null;
     target.pending = false;
     applyAction(result);
   } catch (error) {
@@ -179,6 +220,8 @@ async function send(text = message.value) {
         target.content = result.reply;
         target.sources = normalizeSources(result.sources);
         target.knowledgeStatus = result.knowledgeStatus || "";
+        target.dataResult = result.dataResult || null;
+        target.changePreview = result.changePreview || null;
         target.pending = false;
         applyAction(result);
         return;
@@ -200,6 +243,10 @@ async function saveDiet() {
     return showFailToast("请选择食物并填写重量");
   saving.value = true;
   try {
+    if (dietTask.value?.taskId) {
+      await saveDietThroughTask(weight);
+      return;
+    }
     const payload = {
       foodItemId: selectedFood.value.id,
       mealType: dietPreview.value.mealType || "lunch",
@@ -224,12 +271,144 @@ async function saveDiet() {
     saving.value = false;
   }
 }
+/**
+ * 任务卡的确认流程：先在卡片上改过就提 modify 拿新预览版本，再 confirm。
+ * 直接拿旧 previewVersion 确认会被服务端 409 拒掉，这是有意的。
+ */
+async function saveDietThroughTask(weight) {
+  let task = dietTask.value;
+  const previewedG = Number(dietPreview.value?.quantityG) || 0;
+  const previewedFoodId = String(dietPreview.value?.selectedFoodId ?? "");
+  const pickedFoodId = String(foodId.value ?? "");
+  const weightChanged = Math.round(weight) !== Math.round(previewedG);
+  const foodChanged = pickedFoodId !== previewedFoodId;
+
+  if (weightChanged || foodChanged) {
+    const fields = {};
+    if (weightChanged) fields.quantityG = weight;
+    if (foodChanged && selectedFood.value?.name) fields.foodName = selectedFood.value.name;
+    const modified = await resumeDietTask(task.taskId, {
+      action: "modify",
+      fields,
+      expectedVersion: task.version,
+    });
+    task = modified.task;
+    dietTask.value = task;
+    if (modified.recordPreview) {
+      dietPreview.value = modified.recordPreview;
+      amount.value = String(modified.recordPreview.quantityG ?? weight);
+    }
+  }
+
+  const result = await resumeDietTask(task.taskId, {
+    action: "confirm",
+    previewVersion: task.previewVersion,
+    expectedVersion: task.version,
+  });
+  dietTask.value = result.task;
+  if (result.task?.status !== "COMPLETED") {
+    requestError.value = result.reply || "保存未完成，请重试";
+    showFailToast(requestError.value);
+    return;
+  }
+  const savedGram = Math.round(Number(result.record?.quantityG ?? weight));
+  const foodName = selectedFood.value?.name || dietPreview.value?.foodName || "食物";
+  messages.value.push({
+    role: "assistant",
+    content: `已保存：${meals[dietPreview.value?.mealType] || "饮食"} ${foodName} ${savedGram}克。`,
+  });
+  dietPreview.value = null;
+  dietTask.value = null;
+  showSuccessToast("保存成功");
+}
+
+async function cancelDiet() {
+  const task = dietTask.value;
+  dietPreview.value = null;
+  dietTask.value = null;
+  if (!task?.taskId) return;
+  try {
+    await resumeDietTask(task.taskId, { action: "cancel", expectedVersion: task.version });
+  } catch {
+    // 取消失败不阻塞界面：服务端会按有效期把任务标记为过期，不会自动写入。
+  }
+}
+
+/**
+ * 运动任务卡的确认流程：改过时长或项目就先提 modify 拿新预览版本，再 confirm。
+ * 直接拿旧 previewVersion 确认会被服务端 409 拒掉，这是有意的。
+ */
+async function saveExerciseThroughTask(minutes) {
+  let task = exerciseTask.value;
+  const previewedMin = Number(exercisePreview.value?.durationMin) || 0;
+  const previewedId = String(exercisePreview.value?.selectedExerciseId ?? "");
+  const pickedId = String(exerciseId.value ?? "");
+  const minutesChanged = Math.round(minutes) !== Math.round(previewedMin);
+  const itemChanged = pickedId !== previewedId;
+
+  if (minutesChanged || itemChanged) {
+    const fields = {};
+    if (minutesChanged) fields.durationMin = minutes;
+    if (itemChanged && selectedExercise.value?.name) fields.exerciseName = selectedExercise.value.name;
+    const modified = await resumeDietTask(task.taskId, {
+      action: "modify",
+      fields,
+      expectedVersion: task.version,
+    });
+    task = modified.task;
+    exerciseTask.value = task;
+    if (modified.exercisePreview) {
+      exercisePreview.value = modified.exercisePreview;
+      duration.value = String(modified.exercisePreview.durationMin ?? minutes);
+    }
+  }
+
+  const result = await resumeDietTask(task.taskId, {
+    action: "confirm",
+    previewVersion: task.previewVersion,
+    expectedVersion: task.version,
+  });
+  exerciseTask.value = result.task;
+  if (result.task?.status !== "COMPLETED") {
+    requestError.value = result.reply || "保存未完成，请重试";
+    showFailToast(requestError.value);
+    return;
+  }
+  const burned = result.record?.calorieBurned;
+  const name = selectedExercise.value?.name || exercisePreview.value?.exerciseName || "运动";
+  messages.value.push({
+    role: "assistant",
+    content: burned
+      ? `已保存：${name} ${minutes}分钟，消耗约 ${Number(burned).toFixed(0)} 千卡。`
+      : `已保存：${name} ${minutes}分钟。`,
+  });
+  exercisePreview.value = null;
+  exerciseTask.value = null;
+  showSuccessToast("保存成功");
+}
+
+async function cancelExercise() {
+  const task = exerciseTask.value;
+  exercisePreview.value = null;
+  exerciseTask.value = null;
+  if (!task?.taskId) return;
+  try {
+    await resumeDietTask(task.taskId, { action: "cancel", expectedVersion: task.version });
+  } catch {
+    // 取消失败不阻塞界面：服务端会按有效期把任务标记为过期，不会自动写入。
+  }
+}
+
 async function saveExercise() {
   const minutes = Number(duration.value);
   if (!selectedExercise.value || !(minutes > 0))
     return showFailToast("请选择运动并填写时长");
   saving.value = true;
   try {
+    if (exerciseTask.value?.taskId) {
+      await saveExerciseThroughTask(minutes);
+      return;
+    }
     const payload = {
       exerciseItemId: selectedExercise.value.id,
       durationMin: minutes,
@@ -261,14 +440,57 @@ onMounted(async () => {
   try {
     const rows = await fetchAiHistory(40);
     if (Array.isArray(rows) && rows.length) {
-      messages.value = rows.map((row) => ({ ...row, sources: normalizeSources(row.sources) }));
+      messages.value = rows.map((row) => ({
+        ...row,
+        sources: normalizeSources(row.sources),
+        // 数据查询类历史回答带表格快照；其余为 null，不渲染卡片。
+        dataResult: row.dataResult || null,
+        // 变更预览按变更单当前状态渲染（可确认/已写入/已取消/已过期）。
+        changePreview: row.changePreview || null,
+      }));
     }
   } catch {
     requestError.value = "历史消息加载失败，当前显示可能不完整，请刷新重试。";
   } finally {
     loadingHistory.value = false;
   }
+  // 刷新或换标签后恢复待办卡：任务真相在服务端，不依赖 sessionStorage。
+  try {
+    const active = await fetchActiveDietTask();
+    const activeKind = active?.task?.taskType || active?.taskType || "";
+    if (active?.task?.taskId && activeKind === "exercise_record") {
+      exerciseTask.value = active.task;
+      if (active.exercisePreview) openExercise(active.exercisePreview);
+    } else if (active?.task?.taskId) {
+      dietTask.value = active.task;
+      if (active.recordPreview) openDiet(active.recordPreview);
+    }
+  } catch {
+    // 任务功能未开启（404）或存储不可用时静默跳过，不影响普通聊天。
+  }
 });
+
+// 被历史预算略过的表格：先显示"几行几列"，点开再单独取。
+// 不这么做的话，用户看到的只有"表格较大，未随历史加载"，等于告诉他数据没了。
+function omittedHint(item) {
+  const summary = item.dataSummary;
+  if (!summary || summary.rowCount == null) return "这条回答的表格较大，未随历史加载";
+  return `这条回答的表格有 ${summary.rowCount} 行 × ${summary.columnCount ?? 0} 列，未随历史加载`;
+}
+
+async function loadOmittedResult(item) {
+  if (item.loadingResult) return;
+  item.loadingResult = true;
+  try {
+    const data = await fetchMessageResult(item.messageId);
+    item.dataResult = data || null;
+    item.dataResultOmitted = false;
+  } catch {
+    requestError.value = "表格加载失败，请稍后重试。";
+  } finally {
+    item.loadingResult = false;
+  }
+}
 </script>
 
 <template>
@@ -314,6 +536,25 @@ onMounted(async () => {
           <span class="sender">{{ item.role === 'user' ? '我' : '海獭小助手' }}</span>
           <p>{{ item.content }}<span v-if="item.pending" class="caret" aria-hidden="true">▍</span></p>
           <p v-if="knowledgeHint(item)" class="knowledge-hint">{{ knowledgeHint(item) }}</p>
+          <DataResultCard v-if="item.dataResult" :result="item.dataResult" />
+          <ChangePreviewCard
+            v-if="item.changePreview"
+            :preview="item.changePreview"
+            @resolved="(payload) => {
+              item.changePreview = { ...item.changePreview, status: payload.status };
+            }"
+          />
+          <div v-else-if="item.dataResultOmitted" class="knowledge-hint">
+            <span>{{ omittedHint(item) }}</span>
+            <button
+              type="button"
+              class="history-load-btn"
+              :disabled="item.loadingResult"
+              @click="loadOmittedResult(item)"
+            >
+              {{ item.loadingResult ? "加载中…" : "加载表格" }}
+            </button>
+          </div>
           <div v-if="item.sources && item.sources.length" class="sources">
             <p class="sources-title">参考来源</p>
             <ul>
@@ -329,7 +570,9 @@ onMounted(async () => {
                 <span v-if="source.headingPath.length" class="source-path">
                   {{ source.headingPath.join(" / ") }}
                 </span>
-                <span v-if="source.needsReview" class="source-flag">链接待核实</span>
+                <span v-if="source.needsReview" class="source-flag">
+                  {{ source.sourceUrl ? "链接待核实" : "内容待复核" }}
+                </span>
                 <span v-if="source.excerpt" class="source-excerpt">{{ source.excerpt }}</span>
               </li>
             </ul>
@@ -378,7 +621,7 @@ onMounted(async () => {
           inputmode="decimal"
       /></label>
       <div>
-        <van-button plain @click="exercisePreview = null">取消</van-button
+        <van-button plain @click="cancelExercise">取消</van-button
         ><van-button type="primary" :loading="saving" @click="saveExercise"
           >确认保存</van-button
         >
@@ -436,6 +679,17 @@ onMounted(async () => {
 @keyframes caret-blink { 50% { opacity: 0; } }
 /* 知识库状态提示：把"没资料"与"服务不可用"分开说，避免让用户以为知识库是空的 */
 .knowledge-hint { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.history-load-btn {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.history-load-btn:disabled { opacity: 0.5; cursor: default; }
 .sources ul { margin: 0; padding-left: 16px; }
 .sources li { color: var(--ink); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .sources li + li { margin-top: 6px; }

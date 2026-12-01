@@ -72,6 +72,39 @@ python -m pytest -m live               # 打真实 DeepSeek，需要付费 key�
   社区写操作的限流才是，那部分 Redis 故障时 fail-closed）。
 - 内部接口 `POST /internal/rag/v1/search` 用 `Authorization: Bearer <AI_SERVICE_TOKEN>`。
 
+## 记录任务工作流（LangGraph，灰度）
+
+饮食与运动的多轮记录走同一套状态图骨架：缺参追问、候选选择、修改、取消、确认保存都在
+同一任务上进行，等待时释放请求，进程重启后能接续。**默认关闭**，开启方式是
+`AI_DIET_WORKFLOW_ENABLED=true` 并执行 `alembic upgrade head`（到 `0012`，业务账号没有
+DDL 权限，需 root）。
+
+| 接口 | 用途 |
+| --- | --- |
+| `POST /api/ai/tasks/diet-record` | 新建饮食任务，支持 `X-Request-Id` 幂等 |
+| `POST /api/ai/tasks/exercise-record` | 新建运动任务，同上 |
+| `GET /api/ai/tasks/active` | 恢复最近更新的待办任务，响应带 `taskType` 供前端选卡片 |
+| `GET /api/ai/tasks/{taskId}` | 任务快照；别人的任务号返回 404 |
+| `POST /api/ai/tasks/{taskId}/resume` | `supplement` / `select_food` / `select_exercise` / `modify` / `confirm` / `cancel` |
+
+两类任务的关系（不能混）：
+
+几个不能改的边界：
+
+- 槽位真相在 SQLite 检查点（`backend/var/langgraph/checkpoints.sqlite`），任务表只是展示投影；
+  两者不共享事务，以业务结果为准。
+- 保存是短事务 + 永久 effect，`(task_id, action_type)` 唯一；重试返回原 `recordId`，
+  并发确认只写一条。
+- 旧预览版本确认返回 409；`confirm` 不接受任何营养值。
+- 检查点文件含个人饮食信息，已加入 `.gitignore`；部署挂持久卷，只支持单实例。
+- 关闭开关时任务接口 404、聊天回原链路；待确认任务不会自动保存。
+- **运动与饮食各用自己的 thread 前缀**（`diet:` / `exercise:`）与 effect 类型，
+  同一用户可同时各有一个待办；`/active` 只返回最近更新的那条。
+- 运动没有克数与餐次，卡路里在**保存时**按最新体重计算，不在预览里冻结；
+  匹配不到项目就清空名称重新追问，不编造 `exerciseItemId`。
+
+实施细节与验收记录见 `docs/LANGGRAPH_DIET_RECORD_IMPLEMENTATION.md`。
+
 ## 知识域与索引
 
 索引里有两个逻辑域，靠 Qdrant payload 的 `knowledge_domain` 与各自的 BM25 文件隔离：
@@ -91,6 +124,16 @@ python scripts/ingest.py --index-version knowledge-v4 \
 菜谱在 `knowledge/sources/cooking/`，来源清单在 `knowledge/manifest.json`（`domain` 写错会被
 清单校验直接拒绝，避免"两个域都查不到"这种静默故障）。菜谱是**项目整理的通用做法**，
 `source_url` 为空、`needs_review=true`，不得在回答里说成权威来源。
+
+### 评估与回滚
+
+- 评估集 110 题（nutrition 82 / cooking 28），分 `tune` / `holdout` / `multiturn` 三组，
+  纪律与跑法见 `docs/RAG_EVAL_SET.md`。
+- 分域阈值：`RAG_MIN_SCORE_COOKING`、`RAG_BM25_STRONG_SCORE_COOKING`、`RERANK_MIN_SCORE_COOKING`，
+  留空沿用全局值；数字要由两域评估跑出来再填。
+- 切换/回滚索引版本：`python scripts/switch_index.py --list`，
+  确认后 `--to <版本> --apply`（会备份 `.env`，改完必须重启后端）。
+  v1–v3 是旧版单文件布局，当前代码按域取 `nutrition.<版本>.json`，**不能只改 `.env` 回滚**。
 
 ## 数据库迁移
 

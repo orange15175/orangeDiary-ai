@@ -116,11 +116,15 @@ class CookingService:
             # 只有结构化菜谱、没有烹饪资料域时，明确区分，避免模型以为"资料就是这些"。
             status = "partial"
 
+        sources = _sources(knowledge.hits)
+        # 内置菜谱也要进来源：只写 RAG 命中时，"命中了结构化菜谱"这条路径的卡片是空的，
+        # 用户看到做法却不知道它来自内置菜谱、也不知道这条菜谱还没经过人工复核。
+        sources.extend(_recipe_sources(candidates, sources))
         return CookingContext(
             text=self._render(candidates, knowledge, explicit_servings=explicit_servings),
             status=status,
             candidates=candidates,
-            sources=_sources(knowledge.hits),
+            sources=sources,
             hits=knowledge.hits,
             index_version=self._settings.rag_index_version,
             degraded=knowledge.degraded,
@@ -273,6 +277,47 @@ def _keep_dish(result, dish_name: str):
     if len(kept) == total:
         return result
     return replace(result, hits=kept, answerable=bool(kept))
+
+
+def _recipe_sources(
+    candidates: list[dict[str, Any]], existing: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """把内置菜谱补成来源条目。
+
+    `needsReview=True` 是如实标注：这些菜谱是项目整理的通用水准，不是经审核的出版物。
+    """
+    titles = [str(item.get("title") or "") for item in existing]
+    out: list[dict[str, Any]] = []
+    rank = len(existing) + 1
+    for item in candidates:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        # 索引里的 recipe-* 与内置菜谱可能同名：已经命中就不重复列同一道菜。
+        if any(name in title for title in titles):
+            continue
+        bits = [f"内置菜谱「{name}」"]
+        if item.get("category"):
+            bits.append(str(item["category"]))
+        if item.get("servings"):
+            bits.append(f"{item['servings']} 人份")
+        if item.get("cookMinutes"):
+            bits.append(f"约 {item['cookMinutes']} 分钟")
+        out.append(
+            {
+                "rank": rank,
+                "documentId": f"recipe:{item.get('id')}",
+                "title": f"菜谱库：{name}",
+                "headingPath": [],
+                "excerpt": "，".join(bits),
+                "sourceUrl": str(item.get("sourceUrl") or ""),
+                "needsReview": True,
+                "domain": COOKING_DOMAIN,
+                "kind": "recipe",
+            }
+        )
+        rank += 1
+    return out
 
 
 def _sources(hits: list[knowledge_client.RagHit]) -> list[dict[str, Any]]:

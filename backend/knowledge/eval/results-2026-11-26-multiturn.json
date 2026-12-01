@@ -1,0 +1,685 @@
+{
+  "generated_at": "2026-11-26 11:30:39",
+  "index_version": "knowledge-v4",
+  "collection": "orange_diary_knowledge_v4",
+  "top_k": 3,
+  "thresholds": {
+    "vector_min_score": 0.6,
+    "bm25_strong_score": 12.0,
+    "rerank_min_score": 0.75,
+    "bm25_only_gate": 6.0
+  },
+  "thresholds_by_domain": {
+    "nutrition": {
+      "vector_min_score": 0.6,
+      "bm25_strong_score": 12.0,
+      "rerank_min_score": 0.75
+    },
+    "cooking": {
+      "vector_min_score": 0.6,
+      "bm25_strong_score": 12.0,
+      "rerank_min_score": 0.75
+    }
+  },
+  "rerank": {
+    "enabled": false,
+    "model": null,
+    "candidates": 12,
+    "max_length": 320
+  },
+  "domains": [
+    "nutrition",
+    "cooking"
+  ],
+  "splits": [
+    "multiturn"
+  ],
+  "rewrite_enabled": true,
+  "annotation_warnings": [],
+  "scores": {
+    "multiturn": [
+      {
+        "mode": "vector_only",
+        "doc_hit_rate": 1.0,
+        "evidence_hit_rate": 1.0,
+        "mrr": 1.0,
+        "answerable_recall": 1.0,
+        "false_accept_rate": 0.0,
+        "decision_accuracy": 1.0,
+        "latency_p50_ms": 302.3,
+        "latency_max_ms": 365.2,
+        "refusal_breakdown": {}
+      },
+      {
+        "mode": "bm25_only",
+        "doc_hit_rate": 1.0,
+        "evidence_hit_rate": 1.0,
+        "mrr": 1.0,
+        "answerable_recall": 1.0,
+        "false_accept_rate": 0.0,
+        "decision_accuracy": 1.0,
+        "latency_p50_ms": 227.4,
+        "latency_max_ms": 406.9,
+        "refusal_breakdown": {}
+      },
+      {
+        "mode": "hybrid_rrf",
+        "doc_hit_rate": 1.0,
+        "evidence_hit_rate": 1.0,
+        "mrr": 1.0,
+        "answerable_recall": 1.0,
+        "false_accept_rate": 0.0,
+        "decision_accuracy": 1.0,
+        "latency_p50_ms": 658.3,
+        "latency_max_ms": 1028.8,
+        "refusal_breakdown": {}
+      }
+    ]
+  },
+  "details": {
+    "multiturn": {
+      "vector_only": [
+        {
+          "id": "m05",
+          "query": "那油呢",
+          "effective_query": "成年人每天油摄入量应该控制在多少",
+          "knowledge_domain": "nutrition",
+          "category": "多轮指代",
+          "answerable": true,
+          "refusal_type": "",
+          "accepted": true,
+          "doc_hit": true,
+          "doc_rank": 1,
+          "evidence_hit": true,
+          "top1_doc": "cns-pagoda-2022",
+          "top_docs": [
+            "cns-pagoda-2022",
+            "cns-cdg-2022-eight",
+            "who-healthy-diet"
+          ],
+          "latency_ms": 365.2,
+          "split": "multiturn",
+          "domain": "nutrition"
+        },
+        {
+          "id": "m06",
+          "query": "它算添加糖吗",
+          "effective_query": "蜂蜜算添加糖吗",
+          "knowledge_domain": "nutrition",
+          "category": "多轮指代",
+          "answerable": true,
+          "refusal_type": "",
+          "accepted": true,
+          "doc_hit": true,
+          "doc_rank": 1,
+          "evidence_hit": true,
+          "top1_doc": "who-free-sugars-2015",
+          "top_docs": [
+            "who-free-sugars-2015"
+          ],
+          "latency_ms": 239.4,
+          "split": "multiturn",
+          "domain": "nutrition"
+        }
+      ],
+      "bm25_only": [
+        {
+          "id": "m05",
+          "query": "那油呢",
+          "effective_query": "成年人每天油摄入量应该控制在多少",
+          "knowledge_domain": "nutrition",
+          "category": "多轮指代",
+          "answerable": true,
+          "refusal_type": "",
+          "accepted": true,
+          "doc_hit": true,
+          "doc_rank": 1,
+          "evidence_hit": true,
+          "top1_doc": "cns-cdg-2022-eight",
+          "top_docs": [
+            "cns-cdg-2022-eight",
+            "who-sodium",
+            "cns-pagoda-2022"
+          ],
+          "latency_ms": 406.9,
+          "split": "multiturn",
+          "domain": "nutrition"
+        },
+        {
+          "id": "m06",
+          "query": "它算添加糖吗",
+          "effective_query": "蜂蜜算添加糖吗",
+          "knowledge_domain": "nutrition",
+          "category": "多轮指代",
+          "answerable": true,
+          "refusal_type": "",
+          "accepted": true,
+          "doc_hit": true,
+          "doc_rank": 1,
+          "evidence_hit": true,
+          "top1_doc": "who-free-sugars-2015",
+          "top_docs": [
+            "who-free-sugars-2015",
+            "who-healthy-diet"
+          ],
+          "latency_ms": 47.9,
+          "split": "multiturn",
+          "domain": "nutrition"
+        }
+      ],
+      "hybrid_rrf": [
+        {
+          "id": "m05",
+          "query": "那油呢",
+          "effective_query": "成年人每天油摄入量应该控制在多少",
+          "knowledge_domain": "nutrition",
+          "category": "多轮指代",
+          "answerable": true,
+          "refusal_type": "",
+          "accepted": true,
+          "doc_hit": true,
+          "doc_rank": 1,
+          "evidence_hit": true,
+          "top1_doc": "cns-cdg-2022-eight",
+          "top_docs": [
+            "cns-cdg-2022-eight",
+            "cns-pagoda-2022",
+            "who-healthy-diet"
+          ],
+          "latency_ms": 1028.8,
+          "split": "multiturn",
+          "domain": "nutrition"
+        },
+        {
+          "id": "m06",
+          "query": "它算添加糖吗",
+          "effective_query": "蜂蜜算添加糖吗",
+          "knowledge_domain": "nutrition",
+          "category": "多轮指代",
+          "answerable": true,
+          "refusal_type": "",
+          "accepted": true,
+          "doc_hit": true,
+          "doc_rank": 1,
+          "evidence_hit": true,
+          "top1_doc": "who-free-sugars-2015",
+          "top_docs": [
+            "who-free-sugars-2015"
+          ],
+          "latency_ms": 287.8,
+          "split": "multiturn",
+          "domain": "nutrition"
+        }
+      ]
+    }
+  },
+  "results_by_domain": {
+    "nutrition": {
+      "multiturn": {
+        "scores": [
+          {
+            "mode": "vector_only",
+            "doc_hit_rate": 1.0,
+            "evidence_hit_rate": 1.0,
+            "mrr": 1.0,
+            "answerable_recall": 1.0,
+            "false_accept_rate": 0.0,
+            "decision_accuracy": 1.0,
+            "latency_p50_ms": 302.3,
+            "latency_max_ms": 365.2,
+            "refusal_breakdown": {}
+          },
+          {
+            "mode": "bm25_only",
+            "doc_hit_rate": 1.0,
+            "evidence_hit_rate": 1.0,
+            "mrr": 1.0,
+            "answerable_recall": 1.0,
+            "false_accept_rate": 0.0,
+            "decision_accuracy": 1.0,
+            "latency_p50_ms": 227.4,
+            "latency_max_ms": 406.9,
+            "refusal_breakdown": {}
+          },
+          {
+            "mode": "hybrid_rrf",
+            "doc_hit_rate": 1.0,
+            "evidence_hit_rate": 1.0,
+            "mrr": 1.0,
+            "answerable_recall": 1.0,
+            "false_accept_rate": 0.0,
+            "decision_accuracy": 1.0,
+            "latency_p50_ms": 658.3,
+            "latency_max_ms": 1028.8,
+            "refusal_breakdown": {}
+          }
+        ],
+        "details": {
+          "vector_only": [
+            {
+              "id": "m05",
+              "query": "那油呢",
+              "effective_query": "成年人每天油摄入量应该控制在多少",
+              "knowledge_domain": "nutrition",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "cns-pagoda-2022",
+              "top_docs": [
+                "cns-pagoda-2022",
+                "cns-cdg-2022-eight",
+                "who-healthy-diet"
+              ],
+              "latency_ms": 365.2,
+              "split": "multiturn",
+              "domain": "nutrition"
+            },
+            {
+              "id": "m06",
+              "query": "它算添加糖吗",
+              "effective_query": "蜂蜜算添加糖吗",
+              "knowledge_domain": "nutrition",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "who-free-sugars-2015",
+              "top_docs": [
+                "who-free-sugars-2015"
+              ],
+              "latency_ms": 239.4,
+              "split": "multiturn",
+              "domain": "nutrition"
+            }
+          ],
+          "bm25_only": [
+            {
+              "id": "m05",
+              "query": "那油呢",
+              "effective_query": "成年人每天油摄入量应该控制在多少",
+              "knowledge_domain": "nutrition",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "cns-cdg-2022-eight",
+              "top_docs": [
+                "cns-cdg-2022-eight",
+                "who-sodium",
+                "cns-pagoda-2022"
+              ],
+              "latency_ms": 406.9,
+              "split": "multiturn",
+              "domain": "nutrition"
+            },
+            {
+              "id": "m06",
+              "query": "它算添加糖吗",
+              "effective_query": "蜂蜜算添加糖吗",
+              "knowledge_domain": "nutrition",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "who-free-sugars-2015",
+              "top_docs": [
+                "who-free-sugars-2015",
+                "who-healthy-diet"
+              ],
+              "latency_ms": 47.9,
+              "split": "multiturn",
+              "domain": "nutrition"
+            }
+          ],
+          "hybrid_rrf": [
+            {
+              "id": "m05",
+              "query": "那油呢",
+              "effective_query": "成年人每天油摄入量应该控制在多少",
+              "knowledge_domain": "nutrition",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "cns-cdg-2022-eight",
+              "top_docs": [
+                "cns-cdg-2022-eight",
+                "cns-pagoda-2022",
+                "who-healthy-diet"
+              ],
+              "latency_ms": 1028.8,
+              "split": "multiturn",
+              "domain": "nutrition"
+            },
+            {
+              "id": "m06",
+              "query": "它算添加糖吗",
+              "effective_query": "蜂蜜算添加糖吗",
+              "knowledge_domain": "nutrition",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "who-free-sugars-2015",
+              "top_docs": [
+                "who-free-sugars-2015"
+              ],
+              "latency_ms": 287.8,
+              "split": "multiturn",
+              "domain": "nutrition"
+            }
+          ]
+        }
+      }
+    },
+    "cooking": {
+      "multiturn": {
+        "scores": [
+          {
+            "mode": "vector_only",
+            "doc_hit_rate": 1.0,
+            "evidence_hit_rate": 1.0,
+            "mrr": 1.0,
+            "answerable_recall": 1.0,
+            "false_accept_rate": 0.0,
+            "decision_accuracy": 1.0,
+            "latency_p50_ms": 197.6,
+            "latency_max_ms": 227.7,
+            "refusal_breakdown": {}
+          },
+          {
+            "mode": "bm25_only",
+            "doc_hit_rate": 0.5,
+            "evidence_hit_rate": 0.5,
+            "mrr": 0.5,
+            "answerable_recall": 0.75,
+            "false_accept_rate": 0.0,
+            "decision_accuracy": 0.75,
+            "latency_p50_ms": 65.2,
+            "latency_max_ms": 87.8,
+            "refusal_breakdown": {}
+          },
+          {
+            "mode": "hybrid_rrf",
+            "doc_hit_rate": 1.0,
+            "evidence_hit_rate": 1.0,
+            "mrr": 1.0,
+            "answerable_recall": 1.0,
+            "false_accept_rate": 0.0,
+            "decision_accuracy": 1.0,
+            "latency_p50_ms": 260.1,
+            "latency_max_ms": 992.8,
+            "refusal_breakdown": {}
+          }
+        ],
+        "details": {
+          "vector_only": [
+            {
+              "id": "m01",
+              "query": "花生米要放多少",
+              "effective_query": "宫保鸡丁的花生米要放多少",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-gongbaojiding",
+              "top_docs": [
+                "recipe-gongbaojiding"
+              ],
+              "latency_ms": 227.7,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m02",
+              "query": "那糖呢",
+              "effective_query": "番茄炒蛋那糖呢",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-fanqiechaodan",
+              "top_docs": [
+                "recipe-fanqiechaodan",
+                "recipe-xihuashijidantang"
+              ],
+              "latency_ms": 195.9,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m03",
+              "query": "它需要焯水吗",
+              "effective_query": "红烧肉需要焯水吗",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-hongshaorou",
+              "top_docs": [
+                "recipe-hongshaorou"
+              ],
+              "latency_ms": 199.2,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m04",
+              "query": "那个要炒多久",
+              "effective_query": "蒜蓉西兰花要炒多久",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-suanrongxilanhua",
+              "top_docs": [
+                "recipe-suanrongxilanhua"
+              ],
+              "latency_ms": 193.1,
+              "split": "multiturn",
+              "domain": "cooking"
+            }
+          ],
+          "bm25_only": [
+            {
+              "id": "m01",
+              "query": "花生米要放多少",
+              "effective_query": "宫保鸡丁的花生米要放多少",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-gongbaojiding",
+              "top_docs": [
+                "recipe-gongbaojiding"
+              ],
+              "latency_ms": 87.8,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m02",
+              "query": "那糖呢",
+              "effective_query": "番茄炒蛋那糖呢",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": false,
+              "doc_rank": null,
+              "evidence_hit": false,
+              "top1_doc": "cooking-pairing-guide",
+              "top_docs": [
+                "cooking-pairing-guide"
+              ],
+              "latency_ms": 44.0,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m03",
+              "query": "它需要焯水吗",
+              "effective_query": "红烧肉需要焯水吗",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": false,
+              "doc_hit": false,
+              "doc_rank": null,
+              "evidence_hit": false,
+              "top1_doc": "",
+              "top_docs": [],
+              "latency_ms": 0.2,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m04",
+              "query": "那个要炒多久",
+              "effective_query": "蒜蓉西兰花要炒多久",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-suanrongxilanhua",
+              "top_docs": [
+                "recipe-suanrongxilanhua"
+              ],
+              "latency_ms": 86.3,
+              "split": "multiturn",
+              "domain": "cooking"
+            }
+          ],
+          "hybrid_rrf": [
+            {
+              "id": "m01",
+              "query": "花生米要放多少",
+              "effective_query": "宫保鸡丁的花生米要放多少",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-gongbaojiding",
+              "top_docs": [
+                "recipe-gongbaojiding"
+              ],
+              "latency_ms": 992.8,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m02",
+              "query": "那糖呢",
+              "effective_query": "番茄炒蛋那糖呢",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-fanqiechaodan",
+              "top_docs": [
+                "recipe-fanqiechaodan",
+                "recipe-xihuashijidantang"
+              ],
+              "latency_ms": 188.5,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m03",
+              "query": "它需要焯水吗",
+              "effective_query": "红烧肉需要焯水吗",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-hongshaorou",
+              "top_docs": [
+                "recipe-hongshaorou"
+              ],
+              "latency_ms": 279.1,
+              "split": "multiturn",
+              "domain": "cooking"
+            },
+            {
+              "id": "m04",
+              "query": "那个要炒多久",
+              "effective_query": "蒜蓉西兰花要炒多久",
+              "knowledge_domain": "cooking",
+              "category": "多轮指代",
+              "answerable": true,
+              "refusal_type": "",
+              "accepted": true,
+              "doc_hit": true,
+              "doc_rank": 1,
+              "evidence_hit": true,
+              "top1_doc": "recipe-suanrongxilanhua",
+              "top_docs": [
+                "recipe-suanrongxilanhua"
+              ],
+              "latency_ms": 241.1,
+              "split": "multiturn",
+              "domain": "cooking"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -88,6 +88,8 @@ async def context():
     app.dependency_overrides[get_session] = _session_override
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        # 个别用例要直接造数据（比如带结果快照的历史消息），把 session 挂出来。
+        http.db_session = session
         yield http
 
     await session.close()
@@ -290,6 +292,75 @@ async def test_history_limit_is_clamped(context, headers, monkeypatch):
     assert len(response.json()["data"]) == 1
 
 
+@pytest.mark.asyncio
+async def test_history_omitted_result_carries_summary_and_can_be_fetched(
+    context, headers, monkeypatch
+):
+    """预算外的大表：历史里给摘要（几行几列），完整内容按需单独取。
+
+    以前超预算只回一个 dataResultOmitted=true，前端只能显示"未随历史加载"，
+    用户看到的是"数据丢了"。摘要 + 单独接口让"丢了"变成"点开加载"。
+    """
+    from sqlalchemy import select
+
+    from app.api import ai as ai_api
+    from app.models.ai import AiConversation, AiConversationMessage
+    from app.models.user import User
+    from app.services.ai_conversation import default_conversation_id
+
+    session = context.db_session
+    user = await session.scalar(select(User).where(User.email == "ai-api@example.com"))
+    # 历史接口只认默认会话，自造会话要挂到同一个 conversation_id 上才查得到。
+    conv = AiConversation(user_id=user.id, conversation_id=default_conversation_id(user.id))
+    session.add(conv)
+    await session.commit()
+
+    payload = {
+        "status": "ok",
+        "columns": [{"key": "record_date", "title": "日期", "type": "date"}],
+        "rows": [{"record_date": "2026-10-01"}, {"record_date": "2026-10-02"}],
+        "rowCount": 2,
+        "truncated": False,
+    }
+    message = AiConversationMessage(
+        conversation_id=conv.id,
+        message_sequence=1,
+        role="assistant",
+        content="查到了两天的记录",
+        data_result=json.dumps(payload, ensure_ascii=False),
+    )
+    session.add(message)
+    await session.commit()
+
+    # 预算压到 0：任何非空结果都会被判"超预算"。
+    monkeypatch.setattr(ai_api, "_HISTORY_DATA_RESULT_BUDGET", 0)
+
+    rows = (await context.get("/api/ai/conversation/messages", headers=headers)).json()["data"]
+    target = next((row for row in rows if row["messageId"] == message.id), None)
+    assert target is not None, rows
+    assert target["dataResult"] is None
+    assert target["dataResultOmitted"] is True
+    assert target["dataSummary"] == {
+        "status": "ok",
+        "rowCount": 2,
+        "columnCount": 1,
+        "truncated": False,
+    }
+
+    detail = await context.get(
+        f"/api/ai/conversation/messages/{message.id}/result", headers=headers
+    )
+    assert detail.status_code == 200
+    assert detail.json()["data"]["rowCount"] == 2
+
+
+@pytest.mark.asyncio
+async def test_message_result_is_404_for_unknown_id(context, headers):
+    """别人的/不存在的消息一律 404：不暴露这条消息是否存在。"""
+    response = await context.get("/api/ai/conversation/messages/999999/result", headers=headers)
+    assert response.status_code == 404
+
+
 # ---------------- 流式 ----------------
 
 
@@ -324,3 +395,216 @@ async def test_stream_clarification_has_no_model_call(context, headers, monkeypa
     assert "event: message" in body
     assert "大约有多少克" in body or "大约吃了多少克" in body
     assert calls == []
+
+
+# ---------------- 数据查询结果的历史恢复（M3）----------------
+
+
+def use_data_query(monkeypatch) -> None:
+    """把 text-to-SQL 换成立即返回的桩，只验证"结果怎么进历史"。
+
+    真实的生成/校验/隔离由 tests/test_text_to_sql_* 覆盖，这里不重复。
+    """
+
+    class FakeService:
+        @staticmethod
+        def handles(message: str) -> bool:
+            return True
+
+        def __init__(self, settings, user_id: int) -> None:
+            self.user_id = user_id
+
+        async def answer(self, message: str, *, stats: dict | None = None) -> dict:
+            return {
+                "reply": "10-29 最高，1487 kcal。",
+                "dataResult": {
+                    "status": "ok",
+                    "columns": [
+                        {"key": "record_date", "title": "日期", "role": "date", "unit": None},
+                        {"key": "kcal", "title": "热量", "role": "number", "unit": "kcal"},
+                    ],
+                    "rows": [{"record_date": "2026-10-29", "kcal": 1487.35}],
+                    "rowCount": 1,
+                    "truncated": False,
+                    "chart": None,
+                    "assumptions": ["左闭右开"],
+                    "queryId": "stub",
+                },
+                "dataQuery": {"catalogVersion": "test", "tables": ["analytics_diet"]},
+            }
+
+    monkeypatch.setattr(ai_service, "TextToSqlService", FakeService)
+    monkeypatch.setattr(ai_service.text_to_sql, "available", lambda settings: True)
+
+
+@pytest.mark.asyncio
+async def test_history_restores_data_result(context, headers, monkeypatch):
+    """刷新页面后历史里必须还有那张表，而不是只剩一句"10-29 最高"。"""
+    use_text_model(monkeypatch, "{}")
+    use_data_query(monkeypatch)
+
+    response = await context.post(
+        "/api/ai/chat", headers=headers, json={"message": "上个月我哪天的热量最高"}
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["dataResult"]["rowCount"] == 1
+
+    history = await context.get("/api/ai/conversation/messages", headers=headers)
+    rows = history.json()["data"]
+
+    assert [row["role"] for row in rows] == ["user", "assistant"]
+    # 用户消息不带结果，助手消息带；普通回答这一列是 null。
+    assert rows[0]["dataResult"] is None
+    restored = rows[1]["dataResult"]
+    assert restored["rows"][0]["record_date"] == "2026-10-29"
+    assert restored["columns"][1]["unit"] == "kcal"
+
+
+def test_history_data_result_budget_keeps_newest_tables():
+    """预算按"新→旧"发，超出的旧结果标成 omitted，不能让整页历史变慢。"""
+    from types import SimpleNamespace
+
+    from app.api import ai as ai_api
+
+    big = '{"rows":[{"pad":"' + "x" * 600_000 + '"}]}'
+    row = lambda raw: SimpleNamespace(data_result=raw, id=1)  # noqa: E731
+    rows = [row(big), row(None), row(big), row(big)]
+
+    resolved = ai_api._history_data_results(rows)
+
+    # 三条 600KB 的结果，预算 1.5MB 只够最新的两条；最旧的一条被略过。
+    assert [item[1] for item in resolved] == [True, False, False, False]
+    assert resolved[-1][0] is not None and resolved[-2][0] is not None
+    assert resolved[0][0] is None
+
+# ---------------- 受控写操作：确认/取消与历史恢复 ----------------
+
+
+def use_diet_change(monkeypatch, status: str = "PENDING") -> None:
+    """把变更分支换成立即出卡，并把变更单写成指定状态。"""
+
+    class FakeChangeService:
+        @staticmethod
+        def handles(message: str) -> bool:
+            return True
+
+        def __init__(self, db, settings, user_id, *, conversation_id=None):
+            self.db = db
+            self.user_id = user_id
+
+        async def plan(self, message: str, *, stats: dict | None = None) -> dict:
+            from app.models.ai_change import AiDietChange
+
+            change = AiDietChange(
+                change_id="dc_api",
+                user_id=self.user_id,
+                action="update",
+                status=status,
+                plan_json={"items": [], "assumptions": []},
+                expires_at=__import__("datetime").datetime(2030, 1, 1),
+            )
+            self.db.add(change)
+            await self.db.commit()
+            return {
+                "reply": "找到 1 条匹配的记录，确认后会删除。",
+                "changePreview": {
+                    "changeId": "dc_api",
+                    "action": "delete",
+                    "status": "PENDING",
+                    "expiresAt": "2030-01-01T00:00:00",
+                    "itemCount": 1,
+                    "items": [],
+                    "kcalDelta": None,
+                    "assumptions": [],
+                    "warnings": ["删除后无法恢复，需要重新记录"],
+                },
+                "dataChange": {"changeId": "dc_api", "action": "delete"},
+            }
+
+    monkeypatch.setattr(ai_service, "DietChangeService", FakeChangeService)
+    monkeypatch.setattr(ai_service.diet_change, "available", lambda settings: True)
+
+
+@pytest.mark.asyncio
+async def test_history_restores_change_preview_with_real_status(context, headers, monkeypatch):
+    """历史里的卡片状态要跟变更单走，不能相信快照里写死的 PENDING。"""
+    use_text_model(monkeypatch, "{}")
+    use_diet_change(monkeypatch, status="APPLIED")
+
+    await context.post("/api/ai/chat", headers=headers, json={"message": "删掉昨天的午餐"})
+    history = await context.get("/api/ai/conversation/messages", headers=headers)
+    rows = history.json()["data"]
+
+    assert rows[1]["changePreview"]["changeId"] == "dc_api"
+    assert rows[1]["changePreview"]["status"] == "APPLIED"
+    assert rows[1]["changePreview"]["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_history_change_preview_of_replaced_change_is_expired(context, headers, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import ai as ai_api
+
+    class EmptyDB:
+        async def execute(self, statement):
+            class Rows:
+                def all(self):
+                    return []
+
+            return Rows()
+
+    raw = '{"changeId":"dc_missing","status":"PENDING","items":[]}'
+    previews = await ai_api._history_change_previews(
+        [SimpleNamespace(change_preview=raw)], EmptyDB()
+    )
+    # 变更单查不到时按已过期处理：不给一个点下去必然失败的按钮。
+    assert previews[0]["status"] == "EXPIRED"
+
+
+@pytest.mark.asyncio
+async def test_change_endpoints_404_when_flag_off(context, headers):
+    """默认关闭时路径不存在，前端不需要额外分支。"""
+    response = await context.post("/api/ai/diet-change/dc_api/confirm", headers=headers)
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_confirm_endpoint_delegates_and_returns_result(context, headers, monkeypatch):
+    from app.api import ai as ai_api
+
+    class FakeService:
+        def __init__(self, db, settings, user_id):
+            self.calls = []
+
+        async def confirm(self, change_id):
+            self.calls.append(change_id)
+            return {"changeId": change_id, "status": "APPLIED", "appliedCount": 1}
+
+    monkeypatch.setattr(ai_api, "DietChangeService", FakeService)
+    monkeypatch.setattr(ai_api.change_service, "available", lambda settings: True)
+
+    response = await context.post("/api/ai/diet-change/dc_api/confirm", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "APPLIED"
+
+
+@pytest.mark.asyncio
+async def test_cancel_endpoint_returns_status(context, headers, monkeypatch):
+    from app.api import ai as ai_api
+
+    class FakeService:
+        def __init__(self, db, settings, user_id):
+            pass
+
+        async def cancel(self, change_id):
+            return {"changeId": change_id, "status": "CANCELLED"}
+
+    monkeypatch.setattr(ai_api, "DietChangeService", FakeService)
+    monkeypatch.setattr(ai_api.change_service, "available", lambda settings: True)
+
+    response = await context.post("/api/ai/diet-change/dc_api/cancel", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "CANCELLED"

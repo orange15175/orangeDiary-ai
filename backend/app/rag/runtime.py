@@ -33,23 +33,33 @@ _limiter_key: tuple | None = None
 # 全部知识域共用一份 reranker：模型几百 MB，按域各建一份等于把内存翻倍，
 # 而且每次重建都要重新加载一次（本地 cross-encoder 实测约 7s）。
 _reranker = None
-_reranker_key: tuple | None = None
+# 变量名不能与 `_reranker_key()` 函数同名：同名时赋值会把函数覆盖成 tuple，
+# 第二次取 reranker 就变成 `tuple(...)` 调用，报 'tuple' object is not callable。
+_reranker_cache_key: tuple | None = None
 
 
-def _shared_reranker(settings: Settings):
-    """按 rerank 配置复用同一个 reranker；关闭时返回 None（走 RRF 排序）。"""
-    global _reranker, _reranker_key
-    if settings.rerank_provider.strip().lower() in {"", "none", "off"}:
-        return None
-    key = (
+def _reranker_key(settings: Settings) -> tuple:
+    """reranker 的重建依据：只放"决定模型本身"的配置。
+
+    阈值（rerank_min_score）不在这里：它由 RetrievalService 在过滤阶段使用，
+    改阈值只需要重建 service，不该把几百 MB 的模型卸载重载一次。
+    """
+    return (
         settings.rerank_provider,
         settings.rerank_model_path,
         settings.rerank_url,
         settings.rerank_model_name,
-        settings.rerank_min_score,
     )
+
+
+def _shared_reranker(settings: Settings):
+    """按 rerank 配置复用同一个 reranker；关闭时返回 None（走 RRF 排序）。"""
+    global _reranker, _reranker_cache_key
+    if settings.rerank_provider.strip().lower() in {"", "none", "off"}:
+        return None
+    key = _reranker_key(settings)
     with _service_lock:
-        if _reranker is not None and _reranker_key == key:
+        if _reranker is not None and _reranker_cache_key == key:
             return _reranker
         if _reranker is not None:
             _reranker.close()
@@ -61,8 +71,29 @@ def _shared_reranker(settings: Settings):
             # 由 degraded 标注说明这次排序没有经过重排。
             log.warning("rerank 初始化失败，本次以无 rerank 模式运行：%s", error)
             _reranker = None
-        _reranker_key = key
+        _reranker_cache_key = key
         return _reranker
+
+
+def domain_thresholds(settings: Settings, domain: str | None) -> tuple[float, float, float]:
+    """按域取 (向量门槛, BM25 强命中门槛, rerank 门槛)。
+
+    未配置的域一律回落全局值：这里的默认值必须等两域评估都跑出来再定，
+    先按"能分别配置"落地，避免用一个域调出来的数字去卡另一个域。
+    """
+    if domain == "cooking":
+        return (
+            settings.rag_min_score_cooking
+            if settings.rag_min_score_cooking is not None
+            else settings.rag_min_score,
+            settings.rag_bm25_strong_score_cooking
+            if settings.rag_bm25_strong_score_cooking is not None
+            else settings.rag_bm25_strong_score,
+            settings.rerank_min_score_cooking
+            if settings.rerank_min_score_cooking is not None
+            else settings.rerank_min_score,
+        )
+    return settings.rag_min_score, settings.rag_bm25_strong_score, settings.rerank_min_score
 
 
 def service_for(settings: Settings, domain: str | None = None) -> RetrievalService:
@@ -84,6 +115,9 @@ def service_for(settings: Settings, domain: str | None = None) -> RetrievalServi
         settings.rerank_model_name,
         settings.rerank_candidates,
         settings.rerank_min_score,
+        settings.rag_min_score_cooking,
+        settings.rag_bm25_strong_score_cooking,
+        settings.rerank_min_score_cooking,
         settings.rag_cache_enabled,
         settings.rag_cache_ttl_seconds,
         settings.rag_cache_max_entries,
@@ -99,6 +133,7 @@ def service_for(settings: Settings, domain: str | None = None) -> RetrievalServi
             return existing
         if existing is not None:
             existing.close()
+        min_score, bm25_strong_score, rerank_min_score = domain_thresholds(settings, domain)
         service = RetrievalService(
             qdrant_url=settings.qdrant_url,
             collection=settings.rag_collection,
@@ -110,13 +145,13 @@ def service_for(settings: Settings, domain: str | None = None) -> RetrievalServi
             embedding_timeout_seconds=settings.ollama_timeout_seconds,
             embedding_keep_alive=settings.ollama_keep_alive,
             top_k=settings.rag_top_k,
-            min_score=settings.rag_min_score,
-            bm25_strong_score=settings.rag_bm25_strong_score,
+            min_score=min_score,
+            bm25_strong_score=bm25_strong_score,
             max_per_document=settings.rag_max_per_document,
             reranker=reranker,
             owns_reranker=False,
             rerank_candidates=settings.rerank_candidates,
-            rerank_min_score=settings.rerank_min_score,
+            rerank_min_score=rerank_min_score,
             cache_enabled=settings.rag_cache_enabled,
             cache_ttl_seconds=settings.rag_cache_ttl_seconds,
             cache_max_entries=settings.rag_cache_max_entries,

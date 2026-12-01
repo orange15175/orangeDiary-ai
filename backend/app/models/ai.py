@@ -29,6 +29,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -78,6 +79,17 @@ class AiConversationMessage(Base):
     # user / assistant
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # 结构化查询结果快照（JSON 字符串）。只给"数据查询"类回答用，其余为 NULL。
+    # 不并进 content：content 会被拼进下一轮 prompt，表格 JSON 进去既污染上下文
+    # 又白花 token；这里存的是给界面用的 DTO，不是给模型看的文本。
+    data_result: Mapped[str | None] = mapped_column(
+        Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=True
+    )
+    # 变更预览快照（JSON 字符串）。刷新页面后卡片要能重新出现，且按钮状态要跟着
+    # 变更单状态走；预览内容与 data_result 不同构，所以另开一列而不是塞进同一个字段。
+    change_preview: Mapped[str | None] = mapped_column(
+        Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=True
+    )
     token_count: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -170,4 +182,15 @@ class AiChatTrace(Base):
     degraded: Mapped[str | None] = mapped_column(String(128))
     knowledge_domain: Mapped[str | None] = mapped_column(String(32))
     total_ms: Mapped[int | None] = mapped_column(Integer)
+    # 数据查询（text-to-SQL）的旁路指标：与检索侧字段并列，互不覆盖。
+    # 只存指标与视图名，不存 SQL 原文、参数和结果行——运维表不能变成数据副本。
+    data_kind: Mapped[str | None] = mapped_column(String(16))
+    data_status: Mapped[str | None] = mapped_column(String(16))
+    catalog_version: Mapped[str | None] = mapped_column(String(32))
+    prompt_version: Mapped[str | None] = mapped_column(String(32))
+    row_count: Mapped[int | None] = mapped_column(Integer)
+    generate_ms: Mapped[int | None] = mapped_column(Integer)
+    execute_ms: Mapped[int | None] = mapped_column(Integer)
+    failure_code: Mapped[str | None] = mapped_column(String(64))
+    data_tables: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)

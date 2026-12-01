@@ -70,6 +70,9 @@ class FakeQuota:
     def __init__(self, order: list[str] | None = None) -> None:
         self.acquired = 0
         self.refunded = 0
+        # 数据查询走独立计数器：一次要调两次模型，不能和聊天共用次数。
+        self.data_acquired = 0
+        self.data_refunded = 0
         self.order = order if order is not None else []
 
     async def acquire(self, user_id: int, is_admin: bool = False):
@@ -79,6 +82,14 @@ class FakeQuota:
 
     async def refund(self, ticket) -> None:
         self.refunded += 1
+
+    async def acquire_data(self, user_id: int, is_admin: bool = False):
+        self.data_acquired += 1
+        self.order.append("data-quota")
+        return f"data-ticket-{user_id}"
+
+    async def refund_data(self, ticket) -> None:
+        self.data_refunded += 1
 
 
 def reply(text: str) -> dict:
@@ -705,6 +716,32 @@ async def test_diet_preview_from_intent(db, factory, monkeypatch) -> None:
     # recordTime 是 Java LocalDateTime.toString 形态，不带时区后缀。
     assert "T" in preview["recordTime"]
     assert "+08:00" not in preview["recordTime"]
+
+
+@pytest.mark.asyncio
+async def test_diet_preview_uses_spoken_meal_not_clock(db, factory, monkeypatch) -> None:
+    """晚上 22 点说『中午吃了…』必须出午餐卡，不能按当前时钟猜成晚餐。"""
+    user = await make_user(db)
+    await make_food(db, "鸡腿")
+    svc = AiChatService(db, SETTINGS, user.id)
+    patch_classify(
+        monkeypatch,
+        {
+            "intents": [
+                {
+                    "intent": "food_record",
+                    "slots": {"food_name": "鸡腿", "amount_g": 200},
+                    "missing_slots": [],
+                }
+            ]
+        },
+    )
+    use_gateway(monkeypatch, [reply("已找到鸡腿，确认后保存。")])
+
+    result = await svc.chat("我今天中午吃了200克鸡腿")
+
+    assert result["action"] == "confirm_diet_record"
+    assert result["recordPreview"]["mealType"] == "lunch"
 
 
 @pytest.mark.asyncio
@@ -1437,3 +1474,475 @@ async def test_fill_amount_keeps_question_without_serving_mapping(db, factory) -
 
     assert "amount_g" not in classification["intents"][0]["slots"]
     assert clarification_reply(classification) is not None
+
+
+# ---------------- 复合意图：出卡之后继续回答 ----------------
+
+_COOKING_AND_RECORD = {
+    "intents": [
+        {"intent": "food_record", "slots": {"food_name": "米饭", "amount_g": 200, "quantity": 200, "unit": "克"}, "missing_slots": []},
+        {"intent": "cooking", "slots": {"dish_name": "鸡腿", "subtype": "dish"}, "missing_slots": []},
+    ],
+    "reply": None,
+}
+
+
+async def _fake_task_response(self, message, classification, conversation_id, *, task_id, expected_version):
+    """替掉真实任务链：本组只验证编排顺序，不重复跑状态图。"""
+    return {
+        "reply": "请核对下方记录卡，确认后点击保存；目前尚未写入记录。",
+        "conversationId": conversation_id,
+        "action": "confirm_diet_record",
+        "task": {"taskId": "diet:1", "taskType": "diet_record", "version": 1, "previewVersion": 1},
+    }
+
+
+@pytest.mark.asyncio
+async def test_stream_task_card_does_not_swallow_cooking(db, factory, monkeypatch):
+    """有记录卡也要把同句的做菜答完——开关开启时曾经只回一张卡。"""
+    user = await make_user(db)
+    svc = AiChatService(
+        db, SETTINGS, user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+    patch_classify(monkeypatch, _COOKING_AND_RECORD)
+    monkeypatch.setattr(AiChatService, "_safe_diet_task_turn", _fake_task_response)
+
+    async def fake_cooking_context(self, message, classification, knowledge, history):
+        return "【候选食谱】鸡腿"
+
+    monkeypatch.setattr(AiChatService, "_cooking_context", fake_cooking_context)
+
+    gateway = FakeStreamGateway(SETTINGS)
+
+    async def fake_execute(body, trace_id):
+        gateway.bodies.append(body)
+        frames = stream_frames(token_chunk("鸡腿做法"))
+
+        async def generator():
+            for frame in frames:
+                yield frame
+
+        return generator()
+
+    gateway.execute = fake_execute
+    monkeypatch.setattr(ai_service, "ModelGateway", lambda settings: gateway)
+
+    frames = [frame async for frame in svc.chat_stream("中午吃了200克米饭，晚上鸡腿怎么做")]
+
+    assert any(frame.startswith("event: action") for frame in frames), "记录卡必须发出"
+    assert "event: message\ndata: 鸡腿做法\n\n" in frames, "同句的做菜回答不能被吞掉"
+    assert frames[-1].startswith("event: done"), "两条都答完才收尾"
+    # 卡未确认时不能让模型说"已记录"。
+    assert "尚未写入" in gateway.bodies[0]["messages"][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_stream_pure_record_does_not_generate(db, factory, monkeypatch):
+    """纯记录句仍然只回卡：通用化不能变成每次都多烧一次生成调用。"""
+    user = await make_user(db)
+    svc = AiChatService(
+        db, SETTINGS, user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+    patch_classify(monkeypatch, {
+        "intents": [{"intent": "food_record", "slots": {"food_name": "米饭", "amount_g": 200}, "missing_slots": []}],
+        "reply": None,
+    })
+    monkeypatch.setattr(AiChatService, "_safe_diet_task_turn", _fake_task_response)
+
+    calls = use_gateway(monkeypatch, [AssertionError("纯记录不该调用生成模型")])
+    frames = [frame async for frame in svc.chat_stream("吃了200克米饭")]
+
+    assert calls == []
+    assert any(frame.startswith("event: action") for frame in frames)
+
+
+@pytest.mark.asyncio
+async def test_nonstream_task_card_keeps_answer(db, factory, monkeypatch):
+    """非流式同样要合并：卡片在前、正文在后，并且不再走旧预览（否则两张卡）。"""
+    user = await make_user(db)
+    svc = AiChatService(
+        db, SETTINGS, user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+    patch_classify(monkeypatch, _COOKING_AND_RECORD)
+    monkeypatch.setattr(AiChatService, "_safe_diet_task_turn", _fake_task_response)
+
+    async def fake_cooking_context(self, message, classification, knowledge, history):
+        return "【候选食谱】鸡腿"
+
+    monkeypatch.setattr(AiChatService, "_cooking_context", fake_cooking_context)
+    use_gateway(monkeypatch, [{"choices": [{"message": {"content": "鸡腿先腌后煎。"}}]}])
+
+    result = await svc.chat("中午吃了200克米饭，晚上鸡腿怎么做")
+
+    assert result["action"] == "confirm_diet_record"
+    assert "鸡腿先腌后煎" in result["reply"]
+    assert result["reply"].index("请核对下方记录卡") < result["reply"].index("鸡腿先腌后煎")
+
+
+def test_double_action_is_disclosed_not_dropped():
+    """一句话里两个动作：本轮只处理一个，另一个必须点名，不能静默丢。"""
+    classification = {
+        "intents": [
+            {"intent": "food_record", "slots": {"food_name": "米饭", "amount_g": 200}, "missing_slots": []},
+            {"intent": "exercise_record", "slots": {"exercise_name": "跑步", "duration_min": 30}, "missing_slots": []},
+        ],
+        "notes": [],
+    }
+
+    from app.services.ai_service import _annotate_pending_action
+
+    # 运动出卡时，未处理的必须是饮食；反过来也一样，不能自相矛盾。
+    exercise_card = _annotate_pending_action(
+        {"reply": "请核对下方记录卡。", "task": {"taskType": "exercise_record"}}, classification
+    )
+    assert "米饭200克" in exercise_card["reply"]
+
+    diet_card = _annotate_pending_action(
+        {"reply": "请核对下方记录卡。", "task": {"taskType": "diet_record"}}, classification
+    )
+    assert "跑步30分钟" in diet_card["reply"]
+    assert "请核对下方记录卡。" in diet_card["reply"]
+
+
+def test_pending_supplement_counts_as_answerable():
+    """规则漏了第二个诉求时要继续答；补不出来最多多说一句，不能直接收尾。"""
+    from app.services.ai_service import has_answerable_intent
+
+    assert has_answerable_intent(
+        {"intents": [{"intent": "exercise_record"}], "pending_supplement": ["减脂期间晚饭吃什么好"]}
+    )
+    assert not has_answerable_intent({"intents": [{"intent": "exercise_record"}], "pending_supplement": []})
+
+
+# ---------------- 数据查询分支（text-to-SQL）----------------
+# 开关默认关闭，所以这里用桩替换 TextToSqlService：只钉"结果怎么回到前端"，
+# 生成与隔离由 tests/test_text_to_sql_* 覆盖。
+
+
+class FakeDataQueryService:
+    calls = 0
+
+    @staticmethod
+    def handles(message: str) -> bool:
+        return True
+
+    def __init__(self, settings, user_id: int) -> None:
+        self.user_id = user_id
+
+    async def answer(self, message: str, *, stats: dict | None = None) -> dict:
+        FakeDataQueryService.calls += 1
+        if stats is not None:
+            # 真实服务在出参里回填指标；桩也要回填，否则追踪断言测的是空字典。
+            stats.update(
+                {
+                    "kind": "query",
+                    "status": "ok",
+                    "catalogVersion": "test",
+                    "promptVersion": "v1",
+                    "rowCount": 1,
+                    "generateMs": 120,
+                    "executeMs": 8,
+                    "tables": "analytics_diet",
+                }
+            )
+        return {
+            "reply": "上个月共 7 天有记录，10-29 最高。",
+            "dataResult": {
+                "status": "ok",
+                "columns": [{"key": "record_date", "title": "日期", "role": "date", "unit": None}],
+                "rows": [{"record_date": "2026-10-29"}],
+                "rowCount": 1,
+                "truncated": False,
+                "chart": None,
+                "assumptions": ["左闭右开"],
+                "queryId": "test",
+            },
+            "dataQuery": {"catalogVersion": "test", "tables": ["analytics_diet"]},
+        }
+
+
+def enable_data_query(monkeypatch) -> None:
+    monkeypatch.setattr(ai_service, "TextToSqlService", FakeDataQueryService)
+    monkeypatch.setattr(ai_service.text_to_sql, "available", lambda settings: True)
+
+
+@pytest.mark.asyncio
+async def test_data_query_returns_structured_result(db, factory, monkeypatch) -> None:
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_data_query(monkeypatch)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    result = await svc.chat("上个月我哪天的热量最高")
+
+    assert result["dataResult"]["status"] == "ok"
+    assert result["dataQuery"]["catalogVersion"] == "test"
+    assert result["reply"].startswith("上个月共 7 天")
+    rows = await ConversationService(db, SETTINGS, session_factory=factory).recent_messages(user.id, 10)
+    assert [row.role for row in rows] == ["user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_data_query_uses_separate_daily_quota(db, factory, monkeypatch) -> None:
+    """数据查询扣自己的 20 次/天，不动聊天的 50 次；出了表格就不退。"""
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_data_query(monkeypatch)
+    quota = FakeQuota()
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=quota,
+    )
+
+    await svc.chat("上个月我哪天的热量最高")
+
+    assert quota.acquired == 1, "聊天额度仍然扣一次"
+    assert quota.data_acquired == 1, "数据额度也要扣一次"
+    assert quota.data_refunded == 0, "已经出了表格，不该退还"
+
+
+@pytest.mark.asyncio
+async def test_data_query_refunds_when_model_declines(db, factory, monkeypatch) -> None:
+    """模型判定"这不是查数据"时回落到普通聊天，数据额度必须退还。"""
+
+    class DecliningService(FakeDataQueryService):
+        async def answer(self, message: str, *, stats: dict | None = None):
+            return None
+
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    monkeypatch.setattr(ai_service, "TextToSqlService", DecliningService)
+    monkeypatch.setattr(ai_service.text_to_sql, "available", lambda settings: True)
+    quota = FakeQuota()
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=quota,
+    )
+
+    await svc.chat("上个月我哪天的热量最高")
+
+    assert quota.data_acquired == 1
+    assert quota.data_refunded == 1, "没出表格就要退还，否则用户被白扣一次"
+
+
+@pytest.mark.asyncio
+async def test_data_query_emits_data_result_frame_before_text(db, factory, monkeypatch) -> None:
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_data_query(monkeypatch)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    frames = [frame async for frame in svc.chat_stream("上个月我哪天的热量最高")]
+    text = "".join(frames)
+
+    assert "event: data_result" in text
+    # 结果事件必须先于正文：前端先拿到表格，再等到一句话解读。
+    assert text.index("event: data_result") < text.index("event: message")
+    assert text.strip().endswith("data: " + str(default_conversation_id(user.id))) or "event: done" in text
+
+# ---------------- 变更分支（M4 受控写操作）----------------
+# 与数据查询同一思路：这里只钉"预览卡怎么回到前端"，生成/确认/幂等由
+# tests/test_text_to_sql_change_*.py 覆盖。
+
+
+class FakeChangeService:
+    calls = 0
+
+    @staticmethod
+    def handles(message: str) -> bool:
+        return True
+
+    def __init__(self, db, settings, user_id, *, conversation_id=None):
+        self.user_id = user_id
+        self.conversation_id = conversation_id
+
+    async def plan(self, message: str, *, stats: dict | None = None) -> dict:
+        FakeChangeService.calls += 1
+        if stats is not None:
+            stats.update({"kind": "change", "status": "planned", "rowCount": 1})
+        return {
+            "reply": "找到 1 条匹配的记录，确认后会把份量改为 200g。",
+            "changePreview": {
+                "changeId": "dc_test",
+                "action": "update",
+                "status": "PENDING",
+                "expiresAt": "2026-11-29T20:00:00",
+                "itemCount": 1,
+                "items": [
+                    {
+                        "recordId": 7,
+                        "recordDate": "2026-11-26",
+                        "mealType": "午餐",
+                        "foodName": "米饭",
+                        "quantityG": 150.0,
+                        "kcal": 174.0,
+                        "fields": [
+                            {"key": "quantity_g", "title": "份量", "unit": "g",
+                             "before": 150.0, "after": 200.0}
+                        ],
+                        "after": {"quantityG": 200.0, "kcal": 232.0},
+                    }
+                ],
+                "kcalDelta": 58.0,
+                "assumptions": ["按 11-26 午餐理解"],
+                "warnings": [],
+            },
+            "dataChange": {"changeId": "dc_test", "action": "update", "catalogVersion": "test"},
+        }
+
+
+def enable_change(monkeypatch) -> None:
+    monkeypatch.setattr(ai_service, "DietChangeService", FakeChangeService)
+    monkeypatch.setattr(ai_service.diet_change, "available", lambda settings: True)
+
+
+@pytest.mark.asyncio
+async def test_change_preview_is_returned_and_persisted(db, factory, monkeypatch) -> None:
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_change(monkeypatch)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    result = await svc.chat("把昨天午饭的米饭改成 200 克")
+
+    assert result["changePreview"]["changeId"] == "dc_test"
+    assert result["dataChange"]["action"] == "update"
+    rows = await ConversationService(db, SETTINGS, session_factory=factory).recent_messages(user.id, 10)
+    # 预览卡随消息一起落库，刷新后还能渲染；正文不写"已修改"。
+    assert rows[-1].change_preview is not None
+    assert "已更新" not in result["reply"]
+
+
+@pytest.mark.asyncio
+async def test_change_branch_skips_record_card(db, factory, monkeypatch) -> None:
+    """"改"一句不应该同时出一张"新建记录"卡。"""
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "diet_record"}]})
+    enable_change(monkeypatch)
+
+    async def boom(*args, **kwargs):
+        raise AssertionError("变更分支命中后不该再进记录任务")
+
+    monkeypatch.setattr(AiChatService, "_safe_diet_task_turn", boom)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    result = await svc.chat("把昨天午饭的米饭改成 200 克")
+
+    assert result["changePreview"]["changeId"] == "dc_test"
+
+
+@pytest.mark.asyncio
+async def test_change_preview_emits_frame_before_text(db, factory, monkeypatch) -> None:
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_change(monkeypatch)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    frames = [frame async for frame in svc.chat_stream("把昨天午饭的米饭改成 200 克")]
+    text = "".join(frames)
+
+    assert "event: change_preview" in text
+    assert text.index("event: change_preview") < text.index("event: message")
+
+@pytest.mark.asyncio
+async def test_data_query_trace_records_stage_metrics(db, factory, monkeypatch) -> None:
+    """M5 依赖 trace 回答"慢在生成还是执行"，所以这些字段必须真的落库。"""
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_data_query(monkeypatch)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    await svc.chat("上个月我哪天的热量最高")
+
+    trace = await db.scalar(select(AiChatTrace))
+    assert trace is not None
+    assert trace.data_kind == "query"
+    assert trace.data_status == "ok"
+    assert trace.catalog_version == "test"
+    assert trace.prompt_version == "v1"
+    assert trace.row_count == 1
+    assert trace.generate_ms == 120
+    assert trace.execute_ms == 8
+    assert trace.data_tables == "analytics_diet"
+    assert trace.failure_code is None
+
+
+@pytest.mark.asyncio
+async def test_stream_data_query_writes_trace(db, factory, monkeypatch) -> None:
+    """前端全走 SSE：流式分支不写追踪等于运维表里没有真实流量。"""
+    user = await make_user(db)
+    patch_classify(monkeypatch, {"intents": [{"intent": "out_of_scope"}]})
+    enable_data_query(monkeypatch)
+    svc = AiChatService(
+        db,
+        SETTINGS,
+        user.id,
+        conversation_service=ConversationService(db, SETTINGS, session_factory=factory),
+        quota=FakeQuota(),
+    )
+
+    frames = [frame async for frame in svc.chat_stream("上个月我哪天的热量最高")]
+    assert "event: data_result" in "".join(frames)
+
+    trace = await db.scalar(select(AiChatTrace))
+    assert trace is not None
+    assert trace.data_kind == "query"
+    assert trace.row_count == 1
+
+
+def test_chat_prompt_never_promises_absent_card():
+    """实测缺陷：没有预览卡时，模型仍按提示词说『请核对记录卡』。"""
+    from app.prompts.scenarios import CHAT_PROMPT, SCENARIOS
+
+    assert "没有卡就禁止说这两句" in CHAT_PROMPT
+    assert "还不能直接改已保存记录" in CHAT_PROMPT
+    assert SCENARIOS["diary-chat"].version == "v5"
+    assert "禁止出现「在 App 的记录里」" in CHAT_PROMPT

@@ -11,6 +11,7 @@ from app.api.adjustments import plan_router as plan_adjustments_router
 from app.api.adjustments import router as observations_router
 from app.api.admin_ai import router as admin_ai_router
 from app.api.ai import router as ai_router
+from app.api.ai_tasks import router as ai_tasks_router
 from app.api.admin_logs import router as admin_logs_router
 from app.api.auth import router as auth_router
 from app.api.avatars import router as avatars_router
@@ -45,6 +46,7 @@ from app.api.summary import router as summary_router
 from app.api.users import router as users_router
 from app.api.weight import router as weight_router
 from app.config import Settings
+from app.workflows.diet_record.runtime import close_workflow, init_workflow
 from app.core.errors import BusinessError, business_error_handler, failure, success
 from app.core.trace import get_trace_id, normalize_trace_id, set_trace_id
 from app.db.session import database_is_ready, dispose_engine
@@ -102,11 +104,15 @@ async def _lifespan(_app: FastAPI):
     放到线程里是为了不阻塞事件循环，同时让第一个真实请求不必承担加载成本。
     """
     task = asyncio.create_task(asyncio.to_thread(rag_warmup))
+    # 饮食任务工作流：开关关闭时这里直接返回；初始化失败不阻断启动，
+    # 任务接口会回 503（普通聊天与 RAG 不依赖它）。
+    await init_workflow(Settings.from_env())
     try:
         yield
     finally:
         if not task.done():
             task.cancel()
+        await close_workflow()
         await dispose_engine()
 
 
@@ -175,6 +181,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_logs_router)
     app.include_router(reports_router)
     app.include_router(ai_router)
+    app.include_router(ai_tasks_router)
     app.include_router(admin_ai_router)
     app.include_router(gateway_router)
     app.include_router(intent_router)

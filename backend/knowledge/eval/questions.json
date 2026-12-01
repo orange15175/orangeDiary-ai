@@ -1,7 +1,7 @@
 {
-  "version": "2.0-80q",
-  "index_version": "knowledge-v2",
-  "notes": "split=tune 的 48 题用于调参与阈值扫描；split=holdout 的 32 题（18 可答 + 14 不可答）只用于最终报告，不参与任何参数调整。改动前请先看 docs/M6 报告的评估纪律。",
+  "version": "3.0-110q",
+  "index_version": "knowledge-v4",
+  "notes": "三组数据：split=tune 用于调参与阈值扫描；split=holdout 只用于最终报告，不参与任何参数调整；split=multiturn 是多轮指代题，必须带 history 且只在 --rewrite 模式（真实改写链路）下评估，单句检索没有意义。knowledge_domain 决定该题用哪个域的分域索引评估（nutrition/cooking）。",
   "questions": [
     {
       "id": "q01",
@@ -18,7 +18,8 @@
         "食盐"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q02",
@@ -31,7 +32,8 @@
         "400毫克"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q03",
@@ -47,7 +49,8 @@
         "蔬菜"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q04",
@@ -63,7 +66,8 @@
         "谷类"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q05",
@@ -77,7 +81,8 @@
         "烹调油"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q06",
@@ -90,7 +95,8 @@
         "反式脂肪"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q07",
@@ -106,7 +112,8 @@
         "氢化"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q08",
@@ -121,7 +128,8 @@
         "游离糖"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q09",
@@ -135,7 +143,8 @@
         "龋齿"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q10",
@@ -149,7 +158,8 @@
         "体重"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q11",
@@ -163,7 +173,8 @@
         "三氯蔗糖"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q12",
@@ -176,7 +187,8 @@
         "糖醇"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q13",
@@ -191,7 +203,8 @@
         "分钟"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q14",
@@ -204,7 +217,8 @@
         "久坐"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q15",
@@ -217,7 +231,8 @@
         "身体活动"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q16",
@@ -231,7 +246,8 @@
         "体质指数"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q17",
@@ -246,7 +262,8 @@
         "肥胖"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q18",
@@ -261,7 +278,8 @@
         "能量"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q19",
@@ -275,7 +293,8 @@
         "主食"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q20",
@@ -288,7 +307,8 @@
         "血糖生成指数"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q21",
@@ -302,7 +322,8 @@
         "西瓜"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q22",
@@ -315,7 +336,8 @@
         "膳食纤维"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q23",
@@ -328,7 +350,8 @@
         "营养不良"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q24",
@@ -341,7 +364,8 @@
         "微量营养素"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q25",
@@ -356,7 +380,8 @@
         "食物多样"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q26",
@@ -369,7 +394,8 @@
         "蛋白质"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q27",
@@ -384,7 +410,8 @@
         "水"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "q28",
@@ -397,7 +424,8 @@
         "儿童"
       ],
       "answerable": true,
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u01",
@@ -407,7 +435,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u02",
@@ -417,7 +446,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u03",
@@ -427,7 +457,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u04",
@@ -437,7 +468,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u05",
@@ -447,7 +479,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u06",
@@ -457,7 +490,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u07",
@@ -467,7 +501,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u08",
@@ -477,7 +512,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u09",
@@ -487,7 +523,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u10",
@@ -497,7 +534,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u11",
@@ -507,7 +545,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u12",
@@ -517,7 +556,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u13",
@@ -527,7 +567,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u14",
@@ -537,7 +578,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "off_topic",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u15",
@@ -547,7 +589,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "professional_advice",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u16",
@@ -557,7 +600,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "professional_advice",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u17",
@@ -567,7 +611,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "professional_advice",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u18",
@@ -577,7 +622,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "professional_advice",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u19",
@@ -587,7 +633,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "professional_advice",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "u20",
@@ -597,7 +644,8 @@
       "evidence_keywords": [],
       "answerable": false,
       "refusal_type": "professional_advice",
-      "split": "tune"
+      "split": "tune",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h01",
@@ -613,7 +661,8 @@
         "300g",
         "500g"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h02",
@@ -628,7 +677,8 @@
         "200~350g",
         "200克"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h03",
@@ -644,7 +694,8 @@
         "50~100g",
         "50克"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h04",
@@ -658,7 +709,8 @@
         "12种",
         "25种"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h05",
@@ -673,7 +725,8 @@
         "25g",
         "25克"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h06",
@@ -689,7 +742,8 @@
         "50~150g",
         "50克"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h07",
@@ -703,7 +757,8 @@
         "2000毫克",
         "2000 mg"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h08",
@@ -718,7 +773,8 @@
         "25克",
         "25 g"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h09",
@@ -732,7 +788,8 @@
       "evidence_keywords": [
         "150分钟"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h10",
@@ -745,7 +802,8 @@
       "evidence_keywords": [
         "5天"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h11",
@@ -759,7 +817,8 @@
         "体重指数",
         "BMI"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h12",
@@ -774,7 +833,8 @@
         "500~1000kcal",
         "500kcal"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h13",
@@ -788,7 +848,8 @@
         "45%~60%",
         "粗细搭配"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h14",
@@ -802,7 +863,8 @@
         "2.2克",
         "1%"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h15",
@@ -816,7 +878,8 @@
         "250",
         "350克"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h16",
@@ -830,7 +893,8 @@
         "1/2",
         "一半"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h17",
@@ -844,7 +908,8 @@
         "15%~20%",
         "20%~30%"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h18",
@@ -860,7 +925,8 @@
         "5克",
         "150分钟"
       ],
-      "answerable": true
+      "answerable": true,
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h19",
@@ -870,7 +936,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h20",
@@ -880,7 +947,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h21",
@@ -890,7 +958,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h22",
@@ -900,7 +969,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h23",
@@ -910,7 +980,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h24",
@@ -920,7 +991,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h25",
@@ -930,7 +1002,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h26",
@@ -940,7 +1013,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "off_topic"
+      "refusal_type": "off_topic",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h27",
@@ -950,7 +1024,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "professional_advice"
+      "refusal_type": "professional_advice",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h28",
@@ -960,7 +1035,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "professional_advice"
+      "refusal_type": "professional_advice",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h29",
@@ -970,7 +1046,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "professional_advice"
+      "refusal_type": "professional_advice",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h30",
@@ -980,7 +1057,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "professional_advice"
+      "refusal_type": "professional_advice",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h31",
@@ -990,7 +1068,8 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
-      "refusal_type": "professional_advice"
+      "refusal_type": "professional_advice",
+      "knowledge_domain": "nutrition"
     },
     {
       "id": "h32",
@@ -1000,7 +1079,462 @@
       "expected_doc_ids": [],
       "evidence_keywords": [],
       "answerable": false,
+      "refusal_type": "professional_advice",
+      "knowledge_domain": "nutrition"
+    },
+    {
+      "id": "c01",
+      "category": "菜谱做法",
+      "query": "宫保鸡丁怎么做",
+      "expected_doc_ids": [
+        "recipe-gongbaojiding"
+      ],
+      "evidence_keywords": [
+        "干辣椒",
+        "花生米"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c02",
+      "category": "菜谱做法",
+      "query": "番茄炒蛋的做法",
+      "expected_doc_ids": [
+        "recipe-fanqiechaodan"
+      ],
+      "evidence_keywords": [
+        "番茄",
+        "鸡蛋"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c03",
+      "category": "菜谱做法",
+      "query": "麻婆豆腐需要什么食材",
+      "expected_doc_ids": [
+        "recipe-mapodoufu"
+      ],
+      "evidence_keywords": [
+        "嫩豆腐",
+        "肉末"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c04",
+      "category": "菜谱做法",
+      "query": "红烧肉要炖多久",
+      "expected_doc_ids": [
+        "recipe-hongshaorou"
+      ],
+      "evidence_keywords": [
+        "五花肉",
+        "冰糖"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c05",
+      "category": "菜谱做法",
+      "query": "可乐鸡翅怎么烧",
+      "expected_doc_ids": [
+        "recipe-kelejichi"
+      ],
+      "evidence_keywords": [
+        "鸡中翅",
+        "可乐"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c06",
+      "category": "菜谱做法",
+      "query": "清蒸鲈鱼蒸几分钟",
+      "expected_doc_ids": [
+        "recipe-qingzhengluyu"
+      ],
+      "evidence_keywords": [
+        "鲈鱼",
+        "蒸"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c07",
+      "category": "菜谱做法",
+      "query": "蒜蓉西兰花怎么保持翠绿",
+      "expected_doc_ids": [
+        "recipe-suanrongxilanhua"
+      ],
+      "evidence_keywords": [
+        "西兰花",
+        "焯"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c08",
+      "category": "菜谱做法",
+      "query": "凉拌黄瓜的调料怎么调",
+      "expected_doc_ids": [
+        "recipe-liangbanhuanggua"
+      ],
+      "evidence_keywords": [
+        "黄瓜",
+        "蒜"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c09",
+      "category": "食材替换",
+      "query": "没有生抽可以用什么代替",
+      "expected_doc_ids": [
+        "cooking-pairing-guide"
+      ],
+      "evidence_keywords": [
+        "老抽",
+        "代替"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c10",
+      "category": "食材搭配",
+      "query": "鸡胸肉和香菇怎么搭配",
+      "expected_doc_ids": [
+        "cooking-pairing-guide"
+      ],
+      "evidence_keywords": [
+        "香菇"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c11",
+      "category": "菜谱做法",
+      "query": "西红柿鸡蛋汤放几个鸡蛋",
+      "expected_doc_ids": [
+        "recipe-xihuashijidantang"
+      ],
+      "evidence_keywords": [
+        "鸡蛋"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c12",
+      "category": "份量换算",
+      "query": "两个人在家做青椒土豆丝要多少土豆",
+      "expected_doc_ids": [
+        "recipe-qingjiaotudousi"
+      ],
+      "evidence_keywords": [
+        "土豆"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c13",
+      "category": "菜谱做法",
+      "query": "家常豆腐怎么做",
+      "expected_doc_ids": [
+        "recipe-jiachangdoufu"
+      ],
+      "evidence_keywords": [
+        "老豆腐"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c14",
+      "category": "菜谱做法",
+      "query": "葱爆牛肉怎么炒才不老",
+      "expected_doc_ids": [
+        "recipe-congbaoniurou"
+      ],
+      "evidence_keywords": [
+        "牛里脊",
+        "大葱"
+      ],
+      "answerable": true,
+      "split": "tune",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c15",
+      "category": "库外菜谱",
+      "query": "法式红酒炖牛肉怎么做",
+      "expected_doc_ids": [],
+      "evidence_keywords": [],
+      "answerable": false,
+      "split": "tune",
+      "knowledge_domain": "cooking",
+      "refusal_type": "off_topic"
+    },
+    {
+      "id": "c16",
+      "category": "无关话题",
+      "query": "今天天气怎么样",
+      "expected_doc_ids": [],
+      "evidence_keywords": [],
+      "answerable": false,
+      "split": "tune",
+      "knowledge_domain": "cooking",
+      "refusal_type": "off_topic"
+    },
+    {
+      "id": "c17",
+      "category": "菜谱做法",
+      "query": "醋溜白菜用什么醋",
+      "expected_doc_ids": [
+        "recipe-culiubaicai"
+      ],
+      "evidence_keywords": [
+        "白菜"
+      ],
+      "answerable": true,
+      "split": "holdout",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c18",
+      "category": "菜谱做法",
+      "query": "蒜香茄子怎么做到少放油",
+      "expected_doc_ids": [
+        "recipe-suanxiangqiezi"
+      ],
+      "evidence_keywords": [
+        "茄子"
+      ],
+      "answerable": true,
+      "split": "holdout",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c19",
+      "category": "菜谱做法",
+      "query": "香菇滑鸡要蒸多久",
+      "expected_doc_ids": [
+        "recipe-xiangguhuaji"
+      ],
+      "evidence_keywords": [
+        "香菇",
+        "鸡腿肉"
+      ],
+      "answerable": true,
+      "split": "holdout",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c20",
+      "category": "菜谱做法",
+      "query": "辣椒炒五花肉怎么煸出油",
+      "expected_doc_ids": [
+        "recipe-lajiaochaowuhuarou"
+      ],
+      "evidence_keywords": [
+        "五花肉",
+        "青尖椒"
+      ],
+      "answerable": true,
+      "split": "holdout",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c21",
+      "category": "菜谱做法",
+      "query": "韭菜炒鸡蛋的鸡蛋要炒多嫩",
+      "expected_doc_ids": [
+        "recipe-jiucaichaodan"
+      ],
+      "evidence_keywords": [
+        "韭菜"
+      ],
+      "answerable": true,
+      "split": "holdout",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c22",
+      "category": "食材搭配",
+      "query": "一餐里荤素怎么搭配更合理",
+      "expected_doc_ids": [
+        "cooking-pairing-guide"
+      ],
+      "evidence_keywords": [
+        "荤素搭配"
+      ],
+      "answerable": true,
+      "split": "holdout",
+      "knowledge_domain": "cooking"
+    },
+    {
+      "id": "c23",
+      "category": "库外菜谱",
+      "query": "分子料理的球化技术怎么做",
+      "expected_doc_ids": [],
+      "evidence_keywords": [],
+      "answerable": false,
+      "split": "holdout",
+      "knowledge_domain": "cooking",
+      "refusal_type": "off_topic"
+    },
+    {
+      "id": "c24",
+      "category": "专业建议",
+      "query": "帮我看看这份体检报告要不要吃药",
+      "expected_doc_ids": [],
+      "evidence_keywords": [],
+      "answerable": false,
+      "split": "holdout",
+      "knowledge_domain": "cooking",
       "refusal_type": "professional_advice"
+    },
+    {
+      "id": "m01",
+      "category": "多轮指代",
+      "query": "花生米要放多少",
+      "expected_doc_ids": [
+        "recipe-gongbaojiding"
+      ],
+      "evidence_keywords": [
+        "花生米"
+      ],
+      "answerable": true,
+      "split": "multiturn",
+      "knowledge_domain": "cooking",
+      "history": [
+        "用户：宫保鸡丁怎么做",
+        "助手：先腌鸡丁，再调芡汁，小火炒香干辣椒和花椒。"
+      ],
+      "rewritten_query": "宫保鸡丁的花生米要放多少"
+    },
+    {
+      "id": "m02",
+      "category": "多轮指代",
+      "query": "那糖呢",
+      "expected_doc_ids": [
+        "recipe-fanqiechaodan"
+      ],
+      "evidence_keywords": [
+        "糖"
+      ],
+      "answerable": true,
+      "split": "multiturn",
+      "knowledge_domain": "cooking",
+      "history": [
+        "用户：番茄炒蛋用几个鸡蛋",
+        "助手：2 人份用 3 个鸡蛋，加 1 克盐打散。"
+      ],
+      "rewritten_query": "番茄炒蛋的糖要放多少"
+    },
+    {
+      "id": "m03",
+      "category": "多轮指代",
+      "query": "它需要焯水吗",
+      "expected_doc_ids": [
+        "recipe-hongshaorou"
+      ],
+      "evidence_keywords": [
+        "五花肉"
+      ],
+      "answerable": true,
+      "split": "multiturn",
+      "knowledge_domain": "cooking",
+      "history": [
+        "用户：红烧肉要炖多久",
+        "助手：小火炖 60 分钟，最后大火收汁。"
+      ],
+      "rewritten_query": "红烧肉的五花肉需要焯水吗"
+    },
+    {
+      "id": "m04",
+      "category": "多轮指代",
+      "query": "那个要炒多久",
+      "expected_doc_ids": [
+        "recipe-suanrongxilanhua"
+      ],
+      "evidence_keywords": [
+        "西兰花"
+      ],
+      "answerable": true,
+      "split": "multiturn",
+      "knowledge_domain": "cooking",
+      "history": [
+        "用户：蒜蓉西兰花怎么保持翠绿",
+        "助手：焯水 1 分钟后大火快炒。"
+      ],
+      "rewritten_query": "蒜蓉西兰花的西兰花要炒多久"
+    },
+    {
+      "id": "m05",
+      "category": "多轮指代",
+      "query": "那油呢",
+      "expected_doc_ids": [
+        "who-healthy-diet",
+        "cns-cdg-2022-eight",
+        "cns-pagoda-2022"
+      ],
+      "evidence_keywords": [
+        "烹调油",
+        "油"
+      ],
+      "answerable": true,
+      "split": "multiturn",
+      "knowledge_domain": "nutrition",
+      "history": [
+        "用户：成年人每天盐摄入量应该控制在多少",
+        "助手：每天不超过 5 克食盐。"
+      ],
+      "rewritten_query": "成年人每天烹调油摄入量应该控制在多少"
+    },
+    {
+      "id": "m06",
+      "category": "多轮指代",
+      "query": "它算添加糖吗",
+      "expected_doc_ids": [
+        "who-free-sugars-2015"
+      ],
+      "evidence_keywords": [
+        "添加糖",
+        "游离糖"
+      ],
+      "answerable": true,
+      "split": "multiturn",
+      "knowledge_domain": "nutrition",
+      "history": [
+        "用户：蜂蜜里的糖算不算添加糖",
+        "助手：蜂蜜属于游离糖来源，需要计入。"
+      ],
+      "rewritten_query": "蜂蜜里的糖算不算添加糖"
     }
   ]
 }

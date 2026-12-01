@@ -44,9 +44,13 @@ from app.services.ai_trace_service import AiChatTraceService
 from app.services.cooking_service import CookingService
 from app.services.exercise_service import ExerciseService
 from app.services.food_service import FoodService
-from app.services.intent_classifier import classify_message
+from app.services.intent_classifier import classify_message, supplement_intents
 from app.services.intent_router import clarification_for_slots, is_future_plan
 from app.services.model_gateway import ModelFailure, ModelGateway
+from app.text_to_sql import service as text_to_sql
+from app.text_to_sql import change_service as diet_change
+from app.text_to_sql.change_service import DietChangeService
+from app.text_to_sql.service import TextToSqlService
 
 log = logging.getLogger("orange-diary-ai.chat")
 
@@ -196,6 +200,81 @@ def is_cooking(classification: dict) -> bool:
     return COOKING_INTENT in _intent_names(classification)
 
 
+# 这些意图不需要用户确认，可以直接用生成模型回答。
+# 有它们在时，即使已经出了记录卡，也不能就此收尾——否则一句复合请求只答一半。
+ANSWERABLE_INTENTS = frozenset({
+    COOKING_INTENT,
+    "daily_summary",
+    "diet_detail",
+    "food_nutrition",
+    "weight_progress",
+    "user_goal",
+    "health_advice",
+})
+
+# 同一句话里最多处理一个动作；剩下的在回复里点名，避免静默丢弃。
+ACTION_INTENTS = ("food_record", "exercise_record")
+
+
+def has_answerable_intent(classification: dict) -> bool:
+    """是否还有需要用生成模型回答的部分。
+
+    规则没认出来的分句（`pending_supplement`）也算：这句话看起来还有第二个诉求，
+    不能因为规则漏了就直接收尾；补充不出来时最多多答一句，不会丢用户的问题。
+    """
+    return bool(_intent_names(classification) & ANSWERABLE_INTENTS) or bool(
+        classification.get("pending_supplement")
+    )
+
+
+def _describe_action(classification: dict, handled: str) -> str | None:
+    """把没被处理的另一条动作说清楚：用户才知道要重发什么。
+
+    `handled` 是本次真正出卡的 `taskType`；另一条的描述必须按剩余的那类取，
+    否则会出现"卡里是运动、文案却让你重发运动"的自相矛盾。
+    """
+    names = _intent_names(classification)
+    if not ({"food_record", "exercise_record"} <= names):
+        return None
+    if handled == "diet_record":
+        slots = _first_slots(classification, "exercise_record")
+        name = str(slots.get("exercise_name") or "运动").strip()
+        minutes = slots.get("duration_min")
+        return f"{name}{minutes}分钟" if minutes else name
+    slots = _first_slots(classification, "food_record")
+    name = str(slots.get("food_name") or "饮食记录").strip()
+    grams = slots.get("amount_g")
+    return f"{name}{_format_grams(grams)}" if grams else name
+
+
+def _format_grams(value: object) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    return f"{int(number)}克" if number.is_integer() else f"{number}克"
+
+
+def _annotate_pending_action(response: dict, classification: dict) -> dict:
+    """给任务回执追加"还有一条没处理"的说明。
+
+    复合句里的两个动作无法在一轮里各出一张卡（协议只带一个 task，前端也只收一个
+    action 事件），所以先串行处理第一条，另一条明确告知用户重发，不静默吞掉。
+    """
+    lines: list[str] = []
+    handled = str((response.get("task") or {}).get("taskType") or "")
+    other = _describe_action(classification, handled)
+    if other:
+        lines.append(f"这句话里还有一条「{other}」，本轮先没记；这条确认后，把另一条单独发给我就行。")
+    for note in classification.get("notes") or []:
+        if note not in lines:
+            lines.append(str(note))
+    if not lines:
+        return response
+    reply = str(response.get("reply") or "").strip()
+    return {**response, "reply": "\n".join([reply, *lines]).strip()}
+
+
 def pending_record_question(classification: dict) -> str | None:
     """做菜与记录同时出现时，记录缺的那一句追问。
 
@@ -316,13 +395,99 @@ def _slot_int(classification: dict, intent_name: str, slot_key: str) -> int | No
     return value if value > 0 else None
 
 
+def _first_slots(classification: dict, intent_name: str) -> dict[str, Any]:
+    """取第一个同类意图的槽位；没有就返回空字典，调用方不必再判 None。"""
+    for intent in classification.get("intents") or []:
+        if isinstance(intent, dict) and str(intent.get("intent")) == intent_name:
+            slots = intent.get("slots")
+            if isinstance(slots, dict):
+                return slots
+    return {}
+
+
+def _looks_like_task_followup(message: str, is_food_record: bool) -> bool:
+    """判断这句话是不是在接续一个待办记录任务。
+
+    宁可放过（走普通聊天）也不要误吞：把"红烧肉怎么做"当成重量补充，
+    用户会以为菜谱被吃了。所以除明确的记录意图外，只认数字、单位、餐次、
+    日期和确认/取消这类高置信表达。
+    """
+    from app.workflows.diet_record.parse import (
+        looks_like_cancel,
+        looks_like_confirm,
+        parse_amount,
+        parse_meal_type,
+    )
+
+    if is_food_record:
+        return True
+    if looks_like_cancel(message) or looks_like_confirm(message):
+        return True
+    # 只认"数字+单位"或明确餐次；"今天心情不错"这种带日期词的闲聊不能算补充，
+    # 否则一条待确认卡会把普通对话全部吸走。
+    return bool(parse_amount(message) or parse_meal_type(message))
+
+
+def _looks_like_food_followup(message: str) -> bool:
+    """饮食任务的接续信号：克数/毫升、餐次、确认或取消。"""
+    return _looks_like_task_followup(message, False)
+
+
+def _looks_like_exercise_followup(message: str) -> bool:
+    """运动任务的接续判定：确认/取消，或句子里出现时长。
+
+    运动只有"项目 + 时长"两个槽位，认时长就够了；把聊天误吞成时长，
+    用户会以为那句话被记成了一次运动。
+    """
+    from app.workflows.exercise_record.parse import looks_like_cancel, looks_like_confirm, parse_duration
+
+    if looks_like_cancel(message) or looks_like_confirm(message):
+        return True
+    return parse_duration(message) is not None
+
+
+def _task_command(
+    message: str,
+    slots: dict[str, Any],
+    expected_version: int | None,
+    *,
+    preview_version: int | None = None,
+):
+    """把聊天里的一句话翻译成任务命令。
+
+    确认只在"当前确实有待确认预览"时成立：否则用户说"可以了"是在接别的话，
+    不能凭空确认一条记录。
+    """
+    from app.schemas.ai_task import TaskResumeRequest
+    from app.workflows.diet_record.parse import looks_like_cancel, looks_like_confirm
+
+    if looks_like_cancel(message):
+        return TaskResumeRequest(action="cancel", expectedVersion=expected_version)
+    if preview_version and looks_like_confirm(message):
+        return TaskResumeRequest(
+            action="confirm",
+            previewVersion=preview_version,
+            expectedVersion=expected_version,
+        )
+    return TaskResumeRequest(action="supplement", text=message, expectedVersion=expected_version)
+
+
 def intent_label(classification: dict) -> str:
+    """追踪表里的意图标签：复合句用逗号拼接，才能看出线上占比。
+
+    字段长度 64，最多拼 4 个意图；截断而不是报错，追踪不能影响回答。
+    """
     intents = classification.get("intents") if classification else None
-    if isinstance(intents, list) and intents and isinstance(intents[0], dict):
-        value = intents[0].get("intent")
-        if value is not None:
-            return str(value)
-    return "-"
+    if not isinstance(intents, list):
+        return "-"
+    names = [
+        str(item.get("intent"))
+        for item in intents
+        if isinstance(item, dict) and item.get("intent") is not None
+    ]
+    if not names:
+        return "-"
+    return ",".join(names)[:64]
 
 
 def _to_sources(hits: list[knowledge_client.RagHit]) -> list[dict[str, Any]]:
@@ -374,7 +539,13 @@ class AiChatService:
 
     # ---------------- 非流式 ----------------
 
-    async def chat(self, message: str) -> dict[str, Any]:
+    async def chat(
+        self,
+        message: str,
+        *,
+        task_id: str | None = None,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         started_at = time.perf_counter()
         conversation_id = default_conversation_id(self._user_id)
         # 配额在意图识别之前扣：意图识别本身也是一次模型调用。
@@ -391,16 +562,131 @@ class AiChatService:
             await self._fill_amount_from_serving(classification)
             await self._conversations.append_message(conversation, "user", message)
 
-            clarification = clarification_reply(classification)
+            # 数据分支的阶段性指标写在这里：即使后来回落到普通聊天，
+            # 也要留下"问过、但没走成 SQL"的痕迹，否则评估里看不到分母。
+            data_stats: dict[str, Any] = {}
+
+            # 变更分支排在记录卡之前：都在"改"一句上时，用户要的是改已有记录，
+            # 不是再记一条新的。命中后本句不再建卡。
+            change_answer = await self._diet_change_response(
+                message, conversation_id, stats=data_stats
+            )
+            if change_answer is not None:
+                text = str(change_answer.get("reply") or "").strip()
+                await self._conversations.append_message(
+                    conversation,
+                    "assistant",
+                    text,
+                    change_preview=change_answer.get("changePreview"),
+                )
+                response: dict[str, Any] = {"reply": text, "conversationId": conversation_id}
+                if change_answer.get("changePreview") is not None:
+                    response["changePreview"] = change_answer["changePreview"]
+                if change_answer.get("dataChange"):
+                    response["dataChange"] = change_answer["dataChange"]
+                await self._record_trace(
+                    conversation_id,
+                    message,
+                    classification,
+                    Knowledge(),
+                    started_at,
+                    data_trace=data_stats or None,
+                )
+                return response
+
+            # 饮食任务分流必须放在旧缺参分支之前：否则"100克"这类补充会先被
+            # clarification 截断成又一句追问，任务永远补不完。
+            task_response = await self._safe_diet_task_turn(
+                message,
+                classification,
+                conversation_id,
+                task_id=task_id,
+                expected_version=expected_version,
+            )
+            # 卡先出，再补识别漏掉的分句；补充不出来也不影响已经识别到的部分。
+            await self._apply_supplement(message, classification)
+            if task_response is None:
+                # 补充可能补出"记录"意图（"帮我记一下早饭两个鸡蛋"）。第一次没建卡时
+                # 才重试：已经出了卡再建第二张，就变成一次回两个确认框。
+                task_response = await self._safe_diet_task_turn(
+                    message,
+                    classification,
+                    conversation_id,
+                    task_id=task_id,
+                    expected_version=expected_version,
+                )
+            # 数据查询要排在"纯记录请求收尾"之前：同一句里既有卡又有统计问题时，
+            # 不能因为卡片先出就把查询丢掉。
+            data_answer = await self._data_query_response(message, data_stats)
+            if data_answer is not None:
+                parts = []
+                if task_response is not None:
+                    parts.append(task_response["reply"].strip())
+                parts.append(str(data_answer.get("reply") or "").strip())
+                merged = "\n\n".join(part for part in parts if part)
+                await self._conversations.append_message(
+                    conversation, "assistant", merged, data_result=data_answer.get("dataResult")
+                )
+                response: dict[str, Any] = {
+                    **(task_response or {}),
+                    "reply": merged,
+                    "conversationId": conversation_id,
+                }
+                if data_answer.get("dataResult") is not None:
+                    response["dataResult"] = data_answer["dataResult"]
+                if data_answer.get("dataQuery"):
+                    response["dataQuery"] = data_answer["dataQuery"]
+                await self._record_trace(
+                    conversation_id,
+                    message,
+                    classification,
+                    Knowledge(),
+                    started_at,
+                    data_trace=data_stats or None,
+                )
+                return response
+            # 只有一条记录请求时才在这里收尾；同句还带着做菜/问数据时要继续答完。
+            if task_response is not None and not has_answerable_intent(classification):
+                await self._conversations.append_message(conversation, "assistant", task_response["reply"])
+                return task_response
+
+            # 已经出了记录卡就不能再被缺参追问截断：卡里那件事已经在处理了。
+            clarification = None if task_response is not None else clarification_reply(classification)
             if clarification is not None:
                 await self._conversations.append_message(conversation, "assistant", clarification)
                 return {"reply": clarification, "conversationId": conversation_id}
 
             knowledge = Knowledge()
-            context = await self._build_context(message, conversation, classification, knowledge)
+            context = await self._build_context(
+                message,
+                conversation,
+                classification,
+                knowledge,
+                pending_card=task_response is not None,
+            )
             reply = await self._complete(context, self._scene(classification, stream=False))
             if reply is None or not reply.strip():
                 raise BusinessError(502, "AI 返回了空回答")
+
+            if task_response is not None:
+                # 卡片提示在前、正文在后，用户先看到"待确认"再看到另一个问题的答案。
+                merged = f"{task_response['reply'].strip()}\n\n{reply.strip()}"
+                assistant = await self._conversations.append_message(conversation, "assistant", merged)
+                await self._record_snapshot(assistant.id, knowledge)
+                response = {**task_response, "reply": merged, "conversationId": conversation_id}
+                if knowledge.sources:
+                    response["sources"] = knowledge.sources
+                response["knowledgeStatus"] = knowledge.status
+                await self._record_trace(
+                    conversation_id,
+                    message,
+                    classification,
+                    knowledge,
+                    started_at,
+                    data_trace=data_stats or None,
+                )
+                return response
+
             assistant = await self._conversations.append_message(conversation, "assistant", reply)
             await self._record_snapshot(assistant.id, knowledge)
 
@@ -411,7 +697,12 @@ class AiChatService:
             # 状态始终回传：前端要能区分"没资料"和"检索不可用"。
             response["knowledgeStatus"] = knowledge.status
             await self._record_trace(
-                conversation_id, message, classification, knowledge, started_at
+                conversation_id,
+                message,
+                classification,
+                knowledge,
+                started_at,
+                data_trace=data_stats or None,
             )
             return response
         except BusinessError:
@@ -420,13 +711,25 @@ class AiChatService:
             raise
         except Exception as error:  # noqa: BLE001 - 上游异常统一转 502
             await self._quota.refund(ticket)
-            log.error("[AI chat] 失败 userId=%s error=%s", self._user_id, error.__class__.__name__)
+            # 只打类名时线上 502 只能知道"有个 TypeError"，看不出是哪一行；
+            # 用户只看到"AI 服务调用失败"，排查全靠猜。堆栈留在这里，不返回给前端。
+            log.exception("[AI chat] 失败 userId=%s error=%s", self._user_id, error.__class__.__name__)
             raise BusinessError(502, "AI 服务调用失败") from error
 
     # ---------------- 流式 ----------------
 
-    async def chat_stream(self, message: str) -> AsyncIterator[str]:
+    async def chat_stream(
+        self,
+        message: str,
+        *,
+        task_id: str | None = None,
+        expected_version: int | None = None,
+    ) -> AsyncIterator[str]:
         """产出 SSE 帧。调用方负责把它包成 `text/event-stream` 响应。"""
+        # 流式分支原先一条追踪都不写：前端全走 SSE，运维表里就只剩非流式的请求，
+        # "慢在哪一段"根本没法回答。这里补上，口径与非流式一致。
+        started_at = time.perf_counter()
+        data_stats: dict[str, Any] = {}
         conversation_id = default_conversation_id(self._user_id)
         conversation = await self._conversations.get_or_create(self._user_id, conversation_id)
         ticket = await self._quota.acquire(self._user_id, self._is_admin)
@@ -448,7 +751,103 @@ class AiChatService:
             yield _sse("done", conversation_id)
             return
 
-        clarification = clarification_reply(classification)
+        # 变更卡先于记录卡：命中"改/删"时本句不再建新记录卡。
+        change_answer = await self._diet_change_response(
+            message, conversation_id, stats=data_stats
+        )
+        if change_answer is not None:
+            change_text = str(change_answer.get("reply") or "").strip()
+            await self._conversations.append_message(
+                conversation,
+                "assistant",
+                change_text,
+                change_preview=change_answer.get("changePreview"),
+            )
+            if change_answer.get("changePreview") is not None:
+                yield _sse("change_preview", _json(change_answer["changePreview"]))
+            if change_text:
+                yield _sse("message", change_text)
+            await self._record_trace(
+                conversation_id,
+                message,
+                classification,
+                Knowledge(),
+                started_at,
+                data_trace=data_stats or None,
+            )
+            yield _sse("done", conversation_id)
+            return
+
+        task_response = await self._safe_diet_task_turn(
+            message,
+            classification,
+            conversation_id,
+            task_id=task_id,
+            expected_version=expected_version,
+        )
+
+        async def emit_task(response: dict[str, Any]) -> list[str]:
+            """任务回执的 SSE 帧；正文与卡片分开，前端先渲染提示再挂卡。"""
+            await self._conversations.append_message(conversation, "assistant", response["reply"])
+            frames = [_sse("message", response["reply"])]
+            if response.get("action"):
+                frames.append(
+                    _sse("action", _json({key: value for key, value in response.items() if key != "reply"}))
+                )
+            return frames
+
+        if task_response is not None:
+            # 先让卡出来，用户不用等补充识别。
+            for frame in await emit_task(task_response):
+                yield frame
+
+        # 卡给出去之后再补识别规则没认出来的分句：慢一点也能接受；
+        # 塞在识别阶段会让每一句复合请求都在出卡前干等。
+        await self._apply_supplement(message, classification)
+        if task_response is None:
+            # 补充可能补出"记录"意图。第一次没建卡时才重试，避免一次回两张确认卡。
+            task_response = await self._safe_diet_task_turn(
+                message,
+                classification,
+                conversation_id,
+                task_id=task_id,
+                expected_version=expected_version,
+            )
+            if task_response is not None:
+                for frame in await emit_task(task_response):
+                    yield frame
+
+        # 数据查询放在正文之前：先发结果事件，再发一句话解读，避免"字说完再补表格"的闪烁。
+        # 任何一步失败都返回 None，当作没命中，继续原来的链路。
+        data_answer = await self._data_query_response(message, data_stats)
+        if data_answer is not None:
+            data_text = str(data_answer.get("reply") or "").strip()
+            # 结果快照与正文一起落库：刷新后历史里还能看到当时那张表。
+            await self._conversations.append_message(
+                conversation, "assistant", data_text, data_result=data_answer.get("dataResult")
+            )
+            if data_answer.get("dataResult") is not None:
+                yield _sse("data_result", _json(data_answer["dataResult"]))
+            if data_text:
+                yield _sse("message", data_text)
+            await self._record_trace(
+                conversation_id,
+                message,
+                classification,
+                Knowledge(),
+                started_at,
+                data_trace=data_stats or None,
+            )
+            yield _sse("done", conversation_id)
+            return
+
+        if task_response is not None and not has_answerable_intent(classification):
+            # 纯记录请求到此为止；同句还有做菜/问数据时继续往下答。
+            yield _sse("done", conversation_id)
+            return
+
+        # 已经出了记录卡就不能再被缺参追问截断：卡里那件事已经在处理了。
+        clarification = None if task_response is not None else clarification_reply(classification)
         if clarification is not None:
             await self._conversations.append_message(conversation, "assistant", clarification)
             # 追问没有走生成模型，不该占一次额度。
@@ -458,21 +857,24 @@ class AiChatService:
             return
 
         # 记录请求由数据库候选生成确认卡，确认前不写业务记录、不让模型编造消耗。
-        try:
-            preview = await self._build_response(message, "", conversation_id, classification)
-            if preview.get("action") or preview.get("reply"):
-                text = (
-                    "请核对下方记录卡，确认后点击保存；目前尚未写入记录。"
-                    if preview.get("action") else preview["reply"]
-                )
-                await self._conversations.append_message(conversation, "assistant", text)
-        except BaseException:
-            await self._quota.refund(ticket)
-            raise
+        # 任务链已出卡时跳过旧预览，否则同一句话会冒出两张卡。
+        preview: dict[str, Any] = {}
+        if task_response is None:
+            try:
+                preview = await self._build_response(message, "", conversation_id, classification)
+                if preview.get("action") or preview.get("reply"):
+                    text = (
+                        "请核对下方记录卡，确认后点击保存；目前尚未写入记录。"
+                        if preview.get("action") else preview["reply"]
+                    )
+                    await self._conversations.append_message(conversation, "assistant", text)
+            except BaseException:
+                await self._quota.refund(ticket)
+                raise
         if preview.get("action") or preview.get("reply"):
-            # 同一句里还带着做菜请求时不能就此收尾：先把记录卡发出去，再继续生成做菜回答。
+            # 同一句里还带着别的只读诉求时不能就此收尾：先把记录卡发出去，再继续生成回答。
             # 否则"中午吃了200克米饭，晚上鸡腿怎么做"只得到一张记录卡，做菜部分被吞掉。
-            if not is_cooking(classification):
+            if not has_answerable_intent(classification):
                 await self._quota.refund(ticket)
                 yield _sse("message", text)
                 if preview.get("action"):
@@ -486,7 +888,9 @@ class AiChatService:
 
         # 检索在开流之前完成：命中时先发一条 sources 事件，前端可在出字过程中就渲染引用。
         knowledge = Knowledge()
-        context = await self._build_context(message, conversation, classification, knowledge)
+        context = await self._build_context(
+            message, conversation, classification, knowledge, pending_card=task_response is not None
+        )
         yield _sse("knowledge", _json({"status": knowledge.status}))
         if knowledge.sources:
             yield _sse("sources", _json(knowledge.sources))
@@ -510,6 +914,14 @@ class AiChatService:
                 assistant = await self._conversations.append_message(conversation, "assistant", text)
                 await self._record_snapshot(assistant.id, knowledge)
             persisted = True
+            await self._record_trace(
+                conversation_id,
+                message,
+                classification,
+                knowledge,
+                started_at,
+                data_trace=data_stats or None,
+            )
             yield _sse("done", conversation_id)
         except ModelFailure as error:
             await self._quota.refund(ticket)
@@ -697,6 +1109,273 @@ class AiChatService:
             ]
             log.info("[记录] %s%s%s 按份量映射换算为 %sg", quantity, unit, name, grams)
 
+    # ---------------- 饮食任务分流 ----------------
+
+    async def _safe_diet_task_turn(
+        self,
+        message: str,
+        classification: dict,
+        conversation_id: str,
+        *,
+        task_id: str | None,
+        expected_version: int | None,
+    ) -> dict[str, Any] | None:
+        """任务层故障不能把聊天拖下水：记日志后回落原链路。
+
+        `BusinessError` 继续抛：任务被取消/不存在时前端需要看到明确提示，
+        而不是被悄悄换成一次普通问答，让用户以为记录成功了。
+        """
+        if not getattr(self._settings, "ai_diet_workflow_enabled", False):
+            return None
+        from app.workflows.diet_record.runtime import WorkflowUnavailable
+
+        try:
+            return await self._diet_task_turn(
+                message,
+                classification,
+                conversation_id,
+                task_id=task_id,
+                expected_version=expected_version,
+            )
+        except BusinessError:
+            raise
+        except WorkflowUnavailable:
+            log.warning("[AI] 饮食任务存储不可用，回落原链路")
+            return None
+        except Exception as error:  # noqa: BLE001 - 任务故障不阻断聊天
+            log.warning("[AI] 饮食任务分流失败，回落原链路 error=%s", error.__class__.__name__)
+            return None
+
+    async def _diet_task_turn(
+        self,
+        message: str,
+        classification: dict,
+        conversation_id: str,
+        *,
+        task_id: str | None,
+        expected_version: int | None,
+    ) -> dict[str, Any] | None:
+        """把这句话交给记录任务图（饮食或运动）；返回 None 表示"继续走普通聊天"。
+
+        顺序（计划 §6）：显式 taskId → 本人同类型活跃任务 → 新意图。
+        类型只按意图与服务端任务行判断，不看任务号前缀。
+        """
+        response = await self._dispatch_task_turn(
+            message,
+            classification,
+            conversation_id,
+            task_id=task_id,
+            expected_version=expected_version,
+        )
+        if response is None:
+            return None
+        # 一句话里两个动作时只处理一个，剩下的必须说出来，不能静默丢。
+        return _annotate_pending_action(response, classification)
+
+    async def _dispatch_task_turn(
+        self,
+        message: str,
+        classification: dict,
+        conversation_id: str,
+        *,
+        task_id: str | None,
+        expected_version: int | None,
+    ) -> dict[str, Any] | None:
+        if not getattr(self._settings, "ai_diet_workflow_enabled", False):
+            return None
+        intents = _intent_names(classification)
+
+        if task_id:
+            # 显式 taskId 的对话必须回到同一个任务：前端卡片上的"改重量/改时长"走这里。
+            service = await self._record_task_service(task_id)
+            return await service.resume(task_id, _task_command(message, {}, expected_version))
+
+        if "exercise_record" in intents:
+            return await self._exercise_task_turn(
+                message, classification, conversation_id, expected_version
+            )
+        if "food_record" in intents:
+            return await self._food_task_turn(
+                message, classification, conversation_id, expected_version
+            )
+
+        # 意图不明确（"改成40分钟""确认"）：两句都试一次，谁认领算谁的。
+        # 先按信号强弱排序，避免"40分钟"被饮食当成 40 克吃掉。
+        if _looks_like_exercise_followup(message) and not _looks_like_food_followup(message):
+            exercise_turn = await self._exercise_task_turn(
+                message, classification, conversation_id, expected_version
+            )
+            if exercise_turn is not None:
+                return exercise_turn
+            return await self._food_task_turn(
+                message, classification, conversation_id, expected_version
+            )
+        food_turn = await self._food_task_turn(
+            message, classification, conversation_id, expected_version
+        )
+        if food_turn is not None:
+            return food_turn
+        return await self._exercise_task_turn(
+            message, classification, conversation_id, expected_version
+        )
+
+    async def _record_task_service(self, task_id: str):
+        """按任务行里的类型选服务；查不到就交给饮食服务，由它返回 404。"""
+        from sqlalchemy import select
+
+        from app.models.ai_task import AiWorkflowTask
+        from app.services.ai_task_service import DietTaskService
+        from app.services.exercise_task_service import ExerciseTaskService
+
+        task_type = await self._db.scalar(
+            select(AiWorkflowTask.task_type).where(
+                AiWorkflowTask.task_id == task_id,
+                AiWorkflowTask.user_id == self._user_id,
+            )
+        )
+        if str(task_type or "") == ExerciseTaskService.PROFILE.task_type:
+            return ExerciseTaskService(self._db, self._settings, self._user_id)
+        return DietTaskService(self._db, self._settings, self._user_id)
+
+    async def _food_task_turn(
+        self,
+        message: str,
+        classification: dict,
+        conversation_id: str,
+        expected_version: int | None,
+    ) -> dict[str, Any] | None:
+        from app.schemas.ai_task import DietTaskCreateRequest
+        from app.services.ai_task_service import DietTaskService
+
+        service = DietTaskService(self._db, self._settings, self._user_id)
+        is_food_record = "food_record" in _intent_names(classification)
+        slots = _first_slots(classification, "food_record")
+
+        active = await service.active()
+        if active is not None:
+            # 做菜等明确的新话题不能被待办任务吞掉；达不到"像补充"的句子也放行。
+            if is_cooking(classification) or not _looks_like_task_followup(message, is_food_record):
+                return None
+            command = _task_command(
+                message,
+                slots,
+                expected_version,
+                preview_version=active["task"].get("previewVersion"),
+            )
+            return await service.resume(active["task"]["taskId"], command)
+
+        if not is_food_record:
+            return None
+        food_name = str(slots.get("food_name") or "").strip()
+        if not food_name:
+            return None
+        payload = DietTaskCreateRequest(
+            message=message,
+            foodName=food_name,
+            quantity=slots.get("quantity"),
+            unit=slots.get("unit"),
+            quantityG=slots.get("amount_g"),
+            mealType=slots.get("meal_type"),
+            recordDate=slots.get("record_date"),
+            conversationId=conversation_id,
+        )
+        return await service.create(payload)
+
+    async def _exercise_task_turn(
+        self,
+        message: str,
+        classification: dict,
+        conversation_id: str,
+        expected_version: int | None,
+    ) -> dict[str, Any] | None:
+        from app.schemas.ai_task import ExerciseTaskCreateRequest
+        from app.services.exercise_task_service import ExerciseTaskService
+
+        service = ExerciseTaskService(self._db, self._settings, self._user_id)
+        slots = _first_slots(classification, "exercise_record")
+
+        active = await service.active()
+        if active is not None:
+            if is_cooking(classification) or not _looks_like_exercise_followup(message):
+                return None
+            command = _task_command(
+                message,
+                slots,
+                expected_version,
+                preview_version=active["task"].get("previewVersion"),
+            )
+            return await service.resume(active["task"]["taskId"], command)
+
+        exercise_name = str(slots.get("exercise_name") or "").strip()
+        if not exercise_name:
+            # 连项目都没抽到（"我运动了"）：交给旧链路追问，不凭空建一个空任务。
+            return None
+        payload = ExerciseTaskCreateRequest(
+            message=message,
+            exerciseName=exercise_name,
+            durationMin=slots.get("duration_min"),
+            conversationId=conversation_id,
+        )
+        return await service.create(payload)
+
+    async def _diet_change_response(
+        self, message: str, conversation_id: str, stats: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """"改/删已有记录"分支：只生成预览，不写库。
+
+        返回 None 表示不该由这条路回答（没命中规则、开关关闭、或模型判断做不到），
+        调用方继续原链路。真正的写入在 `/ai/diet-change/{id}/confirm`，必须由用户点。
+        """
+        if not DietChangeService.handles(message):
+            return None
+        if not diet_change.available(self._settings):
+            return None
+        # 变更计划和数据查询一样要调两次模型，占同一个"数据查询"日配额。
+        ticket = await self._quota.acquire_data(self._user_id, self._is_admin)
+        consumed = False
+        try:
+            answer = await DietChangeService(
+                self._db, self._settings, self._user_id, conversation_id=conversation_id
+            ).plan(message, stats=stats)
+            consumed = bool(answer and answer.get("changePreview"))
+            return answer
+        except Exception as error:  # noqa: BLE001 - 变更分支不能把聊天打挂
+            log.warning("[AI变更] 失败 userId=%s error=%s", self._user_id, error.__class__.__name__)
+            return None
+        finally:
+            # 没出卡就退还：模型判定"做不到"时用户没得到结果，不该扣次数。
+            if not consumed:
+                await self._quota.refund_data(ticket)
+
+    async def _data_query_response(
+        self, message: str, stats: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """开关打开且看起来像"查自己的数据"时，走 text-to-SQL 分支。
+
+        返回 None 表示没命中或不该由这条路回答，调用方继续原链路；执行失败会返回
+        带说明的回复（不冒充"没有记录"）。
+        """
+        if not text_to_sql.available(self._settings):
+            return None
+        if not TextToSqlService.handles(message):
+            return None
+        # 数据查询单独计次：这条路要调两次模型，不该吃掉聊天的日额度。
+        ticket = await self._quota.acquire_data(self._user_id, self._is_admin)
+        consumed = False
+        try:
+            answer = await TextToSqlService(self._settings, self._user_id).answer(
+                message, stats=stats
+            )
+            consumed = bool(answer and answer.get("dataResult"))
+            return answer
+        except Exception as error:  # noqa: BLE001 - 数据分支不能把整个聊天打挂
+            log.warning("[AI数据查询] 失败 userId=%s error=%s", self._user_id, error.__class__.__name__)
+            return None
+        finally:
+            # 回落到普通聊天（模型判定"这不是查数据"）或执行失败，都要退还。
+            if not consumed:
+                await self._quota.refund_data(ticket)
+
     async def _classify(self, message: str) -> dict[str, Any]:
         """意图识别不可用时返回空结果，由关键词降级路径兜底。"""
         if not message or not message.strip():
@@ -709,12 +1388,28 @@ class AiChatService:
             log.warning("[AI意图] 不可用，按关键词降级：%s", error.__class__.__name__)
             return {}
 
+    async def _apply_supplement(self, message: str, classification: dict) -> None:
+        """把规则没认出来的分句补一次语义。
+
+        放在"确定还要继续回答"之后调用：这一步要调模型，塞进识别阶段会让每一句
+        复合请求都在出卡前多等几秒；补充不出来也不影响已经识别到的部分。
+        """
+        if not classification.get("pending_supplement"):
+            return
+        try:
+            history = await self._history_lines(message)
+            await supplement_intents(self._settings, classification, history=history)
+        except Exception as error:  # noqa: BLE001 - 补充失败不影响回答
+            log.info("[AI意图] 补充失败，按现有意图回答 error=%s", error.__class__.__name__)
+
     async def _build_context(
         self,
         message: str,
         conversation,
         classification: dict,
         knowledge: Knowledge,
+        *,
+        pending_card: bool = False,
     ) -> str:
         context = await self._conversations.build_context(conversation)
         history = await self._history_lines(message)
@@ -726,6 +1421,12 @@ class AiChatService:
                 "\n【同一句话里的待补记录】用户还有一个饮食记录缺少数量，需要补问："
                 + pending
                 + "\n请在完整回答做菜之后，用一句话补问这个数量；不要因此拒答做菜，也不要替用户填一个估计值。"
+            )
+        if pending_card:
+            # 卡已经发出去但还没确认，模型不能在正文里说"已记录"。
+            user_data = (user_data or "") + (
+                "\n【本轮已生成待确认的记录卡，尚未写入】只回答用户这句里的另一个问题，"
+                "不要声称已经记录或保存，也不要重复记录卡上的数值。"
             )
         if not user_data.strip():
             return context
@@ -836,8 +1537,9 @@ class AiChatService:
                 if context.hits:
                     break
         knowledge.domain = "cooking"
+        # 来源可能只来自内置菜谱（RAG 没命中）：这时也要发，否则用户看到做法却无出处。
+        knowledge.sources = context.sources
         if context.hits:
-            knowledge.sources = context.sources
             knowledge.hits = context.hits
             knowledge.index_version = context.index_version
             knowledge.status = "ok"
@@ -941,6 +1643,11 @@ class AiChatService:
         conversation_id: str,
         classification: dict,
     ) -> dict[str, Any]:
+        from app.workflows.diet_record.parse import parse_meal_type
+
+        # 餐次必须先从用户原话读；只按当前时钟猜会把"我今天中午吃了…"存成晚餐。
+        # 解析不出来再退回时钟，不能反过来。
+        spoken_meal = parse_meal_type(message)
         intents = classification.get("intents")
         if isinstance(intents, list):
             for intent in intents:
@@ -959,6 +1666,7 @@ class AiChatService:
                         _decimal(slots["amount_g"]),
                         reply,
                         conversation_id,
+                        meal_type=spoken_meal,
                     )
                 if (
                     str(intent.get("intent")) == "exercise_record"
@@ -978,18 +1686,27 @@ class AiChatService:
         if match is None:
             return {"reply": reply, "conversationId": conversation_id}
         return await self._diet_preview(
-            match.group(2), _decimal(match.group(1)), reply, conversation_id
+            match.group(2),
+            _decimal(match.group(1)),
+            reply,
+            conversation_id,
+            meal_type=spoken_meal,
         )
 
     async def _diet_preview(
-        self, food_name: str, grams, reply: str, conversation_id: str
+        self,
+        food_name: str,
+        grams,
+        reply: str,
+        conversation_id: str,
+        meal_type: str | None = None,
     ) -> dict[str, Any]:
         match = await FoodService(self._db).match_food(food_name)
         candidates = match.get("candidates") or []
         if not candidates:
             return {"reply": reply, "conversationId": conversation_id}
         preview = {
-            "mealType": meal_type_now(),
+            "mealType": meal_type or meal_type_now(),
             "quantityG": grams,
             "recordTime": local_datetime_string(datetime.now(APP_ZONE)),
             "candidates": [
@@ -1082,6 +1799,7 @@ class AiChatService:
         classification: dict,
         knowledge: Knowledge,
         started_at: float,
+        data_trace: dict[str, Any] | None = None,
     ) -> None:
         """写一条问答追踪。
 
@@ -1103,6 +1821,7 @@ class AiChatService:
                 degraded=knowledge.degraded,
                 total_ms=min(int((time.perf_counter() - started_at) * 1000), 2_147_483_647),
                 knowledge_domain=knowledge.domain or None,
+                data_trace=data_trace,
             )
             await self._db.commit()
         except Exception as error:  # noqa: BLE001 - 追踪是运维数据，不能影响回答

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import uuid
 
 import pytest
@@ -351,3 +352,94 @@ async def test_history_and_context_keep_default_recent_transcript(db, factory, m
     assert "turn-11:" in context and "turn-10:" in context
     assert "turn-0:" not in context
     assert "不属于默认会话" not in context
+
+
+# ---------------- 结果快照持久化（M3）----------------
+# 这里钉两件事：小结果必须原样存取（历史不能因为"顺手压缩"少一列），
+# 超大结果必须按行裁剪并留下说明，而不是写半截 JSON 让整页历史解析失败。
+
+
+def test_serialize_data_result_keeps_small_payload_verbatim() -> None:
+    result = {
+        "status": "ok",
+        "columns": [{"key": "record_date", "title": "日期", "role": "date", "unit": None}],
+        "rows": [{"record_date": "2026-10-29"}],
+        "rowCount": 1,
+        "truncated": False,
+        "chart": None,
+        "assumptions": ["左闭右开"],
+    }
+    raw = ai_conversation.serialize_data_result(result)
+
+    assert raw is not None
+    assert json.loads(raw) == result
+
+
+def test_serialize_data_result_trims_oversized_rows() -> None:
+    rows = [{"index": i, "padding": "x" * 400} for i in range(2000)]
+    raw = ai_conversation.serialize_data_result(
+        {"status": "ok", "columns": [], "rows": rows, "rowCount": len(rows), "truncated": False}
+    )
+
+    assert raw is not None
+    assert len(raw.encode("utf-8")) <= ai_conversation.DATA_RESULT_MAX_BYTES
+    payload = json.loads(raw)
+    # 裁剪后行数与 rowCount 必须一致，否则前端会显示"共 2000 行"却只有几十行。
+    assert payload["rowCount"] == len(payload["rows"]) < len(rows)
+    assert "仅保留前" in payload["historyNote"]
+    # 不能把存储裁剪混成 SQL 截断：那个字段的语义是"查询结果被行数上限截断"。
+    assert payload["truncated"] is False
+
+
+def test_serialize_data_result_returns_none_when_absent_or_unserializable() -> None:
+    assert ai_conversation.serialize_data_result(None) is None
+    assert ai_conversation.serialize_data_result({}) is None
+    assert ai_conversation.serialize_data_result({"rows": [{"bad": object()}]}) is None
+
+
+def test_load_data_result_tolerates_bad_payload() -> None:
+    assert ai_conversation.load_data_result(None) is None
+    assert ai_conversation.load_data_result("") is None
+    assert ai_conversation.load_data_result("{not json") is None
+    assert ai_conversation.load_data_result("[1, 2]") is None
+    assert ai_conversation.load_data_result('{"rows": []}') == {"rows": []}
+
+
+@pytest.mark.asyncio
+async def test_append_message_persists_data_result(db, factory) -> None:
+    user = await make_user(db)
+    svc = service(db, factory)
+    conversation = await svc.get_or_create(user.id, default_conversation_id(user.id))
+    result = {
+        "status": "ok",
+        "columns": [{"key": "record_date", "title": "日期", "role": "date", "unit": None}],
+        "rows": [{"record_date": "2026-10-29"}],
+        "rowCount": 1,
+        "truncated": False,
+    }
+
+    await svc.append_message(conversation, "user", "上个月哪天的热量最高")
+    await svc.append_message(conversation, "assistant", "10-29 最高", data_result=result)
+
+    rows = await svc.recent_messages(user.id, 10)
+    assert rows[0].data_result is None  # 用户消息不该带结果
+    assert ai_conversation.load_data_result(rows[1].data_result) == result
+
+
+@pytest.mark.asyncio
+async def test_data_result_is_not_mixed_into_context(db, factory) -> None:
+    """结果快照不能进上下文：进去既污染 prompt，又按 token 计费。"""
+    user = await make_user(db)
+    svc = service(db, factory)
+    conversation = await svc.get_or_create(user.id, default_conversation_id(user.id))
+
+    await svc.append_message(
+        conversation,
+        "assistant",
+        "10-29 最高",
+        data_result={"rows": [{"secret_column": "不该出现在上下文里"}]},
+    )
+
+    context = await svc.build_context(conversation)
+    assert "10-29 最高" in context
+    assert "不该出现在上下文里" not in context

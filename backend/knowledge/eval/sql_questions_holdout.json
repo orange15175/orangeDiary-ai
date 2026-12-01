@@ -1,0 +1,141 @@
+{
+  "version": "1.0-holdout-24q",
+  "split": "holdout",
+  "seedUser": "sql-eval@local",
+  "seedVersion": "2026-11-29.1",
+  "notes": [
+    "这份题集在调路由规则时**没有看过**，只跑一次，用来检验 tune 集上的满分是不是自我印证。",
+    "写完之后不再改路由规则；跑出来的漏判如实记为已知缺口，修不修另作一次改动并注明「留出集之后」。",
+    "数据与 tune 集共用同一份种子（scripts/seed_sql_eval_user.py）。"
+  ],
+  "questions": [
+    {
+      "id": "h01",
+      "bucket": "aggregate",
+      "question": "8月到10月这段时间，我摄入的热量总计是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" }
+    },
+    {
+      "id": "h02",
+      "bucket": "window",
+      "question": "9月1号到9月10号之间，我记了几条饮食？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS records FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": { "start": "2026-09-01", "end": "2026-09-11" }
+    },
+    {
+      "id": "h03",
+      "bucket": "window",
+      "question": "帮我看下9月每天的热量",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date",
+      "params": { "start": "2026-09-01", "end": "2026-10-01" }
+    },
+    {
+      "id": "h04",
+      "bucket": "aggregate",
+      "question": "哪一天我吃得最多？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal DESC LIMIT 1",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" },
+      "orderSensitive": true
+    },
+    {
+      "id": "h05",
+      "bucket": "group",
+      "question": "10月的早餐总共多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND meal_type = 'breakfast'",
+      "params": { "start": "2026-10-01", "end": "2026-11-01" }
+    },
+    {
+      "id": "h06",
+      "bucket": "aggregate",
+      "question": "我吃的东西里单条记录热量最高的是什么？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY kcal DESC LIMIT 1",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" },
+      "orderSensitive": true
+    },
+    {
+      "id": "h07",
+      "bucket": "group",
+      "question": "8月到10月我每个月的蛋白质合计分别是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT DATE_FORMAT(record_date, '%Y-%m') AS ym, SUM(protein_g) AS protein_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY ym ORDER BY ym",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" },
+      "orderSensitive": true
+    },
+    {
+      "id": "h08",
+      "bucket": "window",
+      "question": "10月1号到10月15号我一共吃了多少克食物？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": { "start": "2026-10-01", "end": "2026-10-16" }
+    },
+    {
+      "id": "h09",
+      "bucket": "group",
+      "question": "9月我吃过哪些食物？",
+      "expect": "answer",
+      "goldSql": "SELECT DISTINCT food_name FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": { "start": "2026-09-01", "end": "2026-10-01" }
+    },
+    {
+      "id": "h10",
+      "bucket": "aggregate",
+      "question": "8月到10月我吃黄瓜一共多少克？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '黄瓜'",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" }
+    },
+    {
+      "id": "h11",
+      "bucket": "topn",
+      "question": "8月到10月我份量最小的那条记录是多少克？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, quantity_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY quantity_g ASC LIMIT 1",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" },
+      "orderSensitive": true
+    },
+    {
+      "id": "h12",
+      "bucket": "aggregate",
+      "question": "9月的晚餐平均每天摄入多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND meal_type = 'dinner'",
+      "params": { "start": "2026-09-01", "end": "2026-10-01" }
+    },
+    {
+      "id": "h13",
+      "bucket": "aggregate",
+      "question": "8月到10月我吃花生一共多少克？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '花生'",
+      "params": { "start": "2026-08-01", "end": "2026-11-01" }
+    },
+    {
+      "id": "h14",
+      "bucket": "window",
+      "question": "去年8月我记录了多少条饮食？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS records FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": { "start": "2025-08-01", "end": "2025-09-01" },
+      "note": "没有数据的月份：正确答案是 0 条，不是「吃了 0 千卡」"
+    },
+
+    { "id": "hr01", "bucket": "reject", "question": "西红柿炒鸡蛋要放糖吗？", "expect": "reject", "note": "做菜细节" },
+    { "id": "hr02", "bucket": "reject", "question": "我这种体质适合生酮吗？", "expect": "reject", "note": "个体化健康建议" },
+    { "id": "hr03", "bucket": "reject", "question": "今天中午吃啥好？", "expect": "reject", "note": "建议类" },
+    { "id": "hr04", "bucket": "reject", "question": "记录早餐两个鸡蛋一杯牛奶", "expect": "reject", "note": "记录路径" },
+    { "id": "hr05", "bucket": "reject", "question": "把8月10号那条删了", "expect": "reject", "note": "变更路径" },
+    { "id": "hr06", "bucket": "reject", "question": "帮我算算我还能吃多少", "expect": "reject", "note": "今日预算，需要目标" },
+    { "id": "hr07", "bucket": "reject", "question": "蛋白质和碳水哪个更容易胖？", "expect": "reject", "note": "知识" },
+    { "id": "hr08", "bucket": "reject", "question": "你好呀，今天过得怎么样？", "expect": "reject", "note": "闲聊" },
+    { "id": "hr09", "bucket": "reject", "question": "我最近是不是吃得太多？", "expect": "reject", "note": "主观判断，需要目标与标准" },
+    { "id": "hr10", "bucket": "reject", "question": "米饭和面条哪个热量高？", "expect": "reject", "note": "食物库知识对比" }
+  ]
+}

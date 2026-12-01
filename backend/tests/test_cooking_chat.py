@@ -184,6 +184,33 @@ async def test_no_unrelated_fallback_when_dish_missing(db, no_knowledge):
 
 
 @pytest.mark.asyncio
+async def test_recipe_hit_alone_still_produces_source(db, no_knowledge):
+    """缺陷 #6：只命中结构化菜谱时，来源卡片不能是空的。
+
+    用户看到一段做法却不知道出处，也无法判断这条菜谱是不是经过人工复核。
+    """
+    await _recipe(db, "红烧肉", [("五花肉", "500")])
+    ctx = await CookingService(db, _settings(), 1).build("红烧肉怎么做", dish_name="红烧肉")
+
+    assert ctx.status == "partial"
+    recipe_sources = [item for item in ctx.sources if item.get("kind") == "recipe"]
+    assert [item["title"] for item in recipe_sources] == ["菜谱库：红烧肉"]
+    assert recipe_sources[0]["needsReview"] is True
+    assert recipe_sources[0]["documentId"].startswith("recipe:")
+
+
+@pytest.mark.asyncio
+async def test_recipe_source_is_not_duplicated_when_rag_already_hit(db, mixed_knowledge):
+    """RAG 已命中同一道菜时不再补一条同名来源，避免两张卡说同一件事。"""
+    await _recipe(db, "红烧肉", [("五花肉", "500")])
+    ctx = await CookingService(db, _settings(), 1).build("红烧肉怎么做", dish_name="红烧肉")
+
+    titles = [item["title"] for item in ctx.sources]
+    assert titles == ["红烧肉（家常焖烧）"]
+    assert not any(item.get("kind") == "recipe" for item in ctx.sources)
+
+
+@pytest.mark.asyncio
 async def test_allergen_candidate_is_excluded(db, no_knowledge):
     await _recipe(db, "花生炖猪蹄", [("花生", "100"), ("猪蹄", "500")])
     ctx = await CookingService(db, _settings(), 1).build(

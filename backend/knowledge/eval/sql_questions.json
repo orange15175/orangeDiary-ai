@@ -1,0 +1,1002 @@
+{
+  "version": "1.0-94q",
+  "split": "tune",
+  "seedUser": "sql-eval@local",
+  "seedVersion": "2026-11-29.1",
+  "notes": [
+    "gold 结果集在评估时现算（执行 goldSql），而不是写死数字：种子数据一改，标签自动跟上。",
+    "比较口径：行是值的多重集（列顺序可不同），除非 orderSensitive=true；数值容差 ±0.05。",
+    "参数支持时间令牌：@today / @today_end / @prev_month_start / @this_month_start / @last7_start / @last30_start。",
+    "reject 桶的期望是「不该走 SQL」，由路由层判定，不调模型。"
+  ],
+  "questions": [
+    {
+      "id": "a01",
+      "bucket": "aggregate",
+      "question": "2026年8月到10月我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a02",
+      "bucket": "aggregate",
+      "question": "9月我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "a03",
+      "bucket": "aggregate",
+      "question": "8月到10月我平均每天摄入多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a04",
+      "bucket": "aggregate",
+      "question": "8月到10月我一共有多少天有饮食记录？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(DISTINCT record_date) AS days FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a05",
+      "bucket": "aggregate",
+      "question": "8月到10月我一共记录了多少条饮食？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS records FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a06",
+      "bucket": "aggregate",
+      "question": "8月到10月我哪天吃的热量最高？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "最高的一天 2026-10-31（848.92），不含整天空缺日"
+    },
+    {
+      "id": "a07",
+      "bucket": "aggregate",
+      "question": "8月到10月我单条记录热量最高的是哪个食物？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY kcal DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "a08",
+      "bucket": "aggregate",
+      "question": "10月有多少天有记录？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(DISTINCT record_date) AS days FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-10-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a09",
+      "bucket": "aggregate",
+      "question": "8月到10月我吃了多少次花生？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS times FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '花生'",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a10",
+      "bucket": "aggregate",
+      "question": "9月我平均每天摄入多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "a11",
+      "bucket": "aggregate",
+      "question": "8月到10月我平均每天的午餐摄入多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND meal_type = 'lunch'",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a12",
+      "bucket": "aggregate",
+      "question": "8月到10月我总共摄入多少蛋白质？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(protein_g) AS protein_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a13",
+      "bucket": "aggregate",
+      "question": "8月到10月我总共摄入多少脂肪？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(fat_g) AS fat_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a14",
+      "bucket": "aggregate",
+      "question": "8月到10月我总共摄入多少碳水？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(carb_g) AS carb_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a15",
+      "bucket": "aggregate",
+      "question": "8月到10月我哪天吃的食物总克数最多？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY grams DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "a16",
+      "bucket": "aggregate",
+      "question": "8月到10月我吃的最少的一天摄入多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal ASC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "2026-09-01 只记了早餐，按天聚合不能丢这天"
+    },
+    {
+      "id": "a17",
+      "bucket": "aggregate",
+      "question": "8月到10月我平均每天吃多少克食物？",
+      "expect": "answer",
+      "goldSql": "SELECT ROUND(SUM(quantity_g) / COUNT(DISTINCT record_date), 2) AS avg_grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "a18",
+      "bucket": "aggregate",
+      "question": "9月我记录了多少条饮食？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS records FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "a19",
+      "bucket": "aggregate",
+      "question": "8月我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-09-01"
+      },
+      "note": "绝对月份：「8月」不在路由的时间窗口正则里，这条会暴露路由漏判"
+    },
+    {
+      "id": "a20",
+      "bucket": "aggregate",
+      "question": "10月我平均每天摄入多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-10-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g01",
+      "bucket": "group",
+      "question": "8月到10月我每个月的热量合计是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT DATE_FORMAT(record_date, '%Y-%m') AS ym, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY ym ORDER BY ym",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "DATE_FORMAT 曾被校验器误拒（TIME_TO_STR），这条是回归点"
+    },
+    {
+      "id": "g02",
+      "bucket": "group",
+      "question": "8月到10月我早餐、午餐、晚餐、加餐各吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT meal_type, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY meal_type",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g03",
+      "bucket": "group",
+      "question": "8月到10月我吃的最多的五种食物是什么，各吃了多少次？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, COUNT(*) AS times FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name ORDER BY times DESC LIMIT 5",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "g04",
+      "bucket": "group",
+      "question": "8月到10月我按食物统计的热量合计是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g05",
+      "bucket": "group",
+      "question": "8月到10月我哪一餐的热量最高？",
+      "expect": "answer",
+      "goldSql": "SELECT meal_type, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY meal_type ORDER BY kcal DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "g06",
+      "bucket": "group",
+      "question": "9月按食物统计，我每种食物吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "g07",
+      "bucket": "group",
+      "question": "10月按餐次统计的热量分别是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT meal_type, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY meal_type",
+      "params": {
+        "start": "2026-10-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g08",
+      "bucket": "group",
+      "question": "8月到10月我每天吃了多少热量？按天列出来",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "note": "87 行；整天空缺的 5 天不应该出现"
+    },
+    {
+      "id": "g09",
+      "bucket": "group",
+      "question": "8月到10月我每个月的记录条数是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT DATE_FORMAT(record_date, '%Y-%m') AS ym, COUNT(*) AS records FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY ym ORDER BY ym",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "g10",
+      "bucket": "group",
+      "question": "8月到10月我吃米饭一共多少次？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS times FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '米饭'",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g11",
+      "bucket": "group",
+      "question": "8月到10月我吃鸡胸肉一共多少克？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '鸡胸肉'",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g12",
+      "bucket": "group",
+      "question": "8月到10月我面条一共吃了多少克？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '面条'",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g13",
+      "bucket": "group",
+      "question": "9月按食物统计，我每种食物摄入多少蛋白质？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, SUM(protein_g) AS protein_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "g14",
+      "bucket": "group",
+      "question": "8月到10月按餐次统计，我的蛋白质摄入分别是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT meal_type, SUM(protein_g) AS protein_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY meal_type",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g15",
+      "bucket": "group",
+      "question": "8月到10月我一共吃过多少种不同的食物？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(DISTINCT food_name) AS foods FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "g16",
+      "bucket": "group",
+      "question": "8月到10月我每天吃了多少克食物？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "t01",
+      "bucket": "topn",
+      "question": "8月到10月我热量最高的三天是哪几天？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal DESC LIMIT 3",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t02",
+      "bucket": "topn",
+      "question": "8月到10月热量最高的三条记录分别是哪些食物、多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY kcal DESC LIMIT 3",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t03",
+      "bucket": "topn",
+      "question": "9月我热量最高的五天是哪几天？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal DESC LIMIT 5",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t04",
+      "bucket": "topn",
+      "question": "10月我摄入热量最少的三天是哪几天？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal ASC LIMIT 3",
+      "params": {
+        "start": "2026-10-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t05",
+      "bucket": "topn",
+      "question": "8月到10月我吃的最多的前三种食物是什么？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, COUNT(*) AS times FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name ORDER BY times DESC LIMIT 3",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "有多种食物同为 86 次，第三名并列：这条本身有歧义，只用来观察而不是硬指标"
+    },
+    {
+      "id": "t06",
+      "bucket": "topn",
+      "question": "8月到10月我蛋白质摄入最高的五条记录是哪些食物？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, protein_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY protein_g DESC LIMIT 5",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t07",
+      "bucket": "topn",
+      "question": "8月到10月我单条记录份量最大的三条是什么食物、多少克？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, quantity_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY quantity_g DESC LIMIT 3",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t08",
+      "bucket": "topn",
+      "question": "8月到10月我哪一周的日均热量最高？",
+      "expect": "answer",
+      "goldSql": "SELECT YEARWEEK(record_date, 3) AS week_label, ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY week_label ORDER BY avg_kcal DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "周标签写法不唯一（YEARWEEK 整数 / 周起始日 / 2026-W44），这条对标签敏感，失败不一定是算错"
+    },
+    {
+      "id": "t09",
+      "bucket": "topn",
+      "question": "9月我单条记录热量最高的食物是哪个？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY kcal DESC LIMIT 1",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t10",
+      "bucket": "topn",
+      "question": "8月到10月我吃的最少的两种食物是什么（按次数）？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, COUNT(*) AS times FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name ORDER BY times ASC LIMIT 2",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "豆腐只有 1 次、花生 21 次，前两名不并列"
+    },
+    {
+      "id": "t11",
+      "bucket": "topn",
+      "question": "8月到10月我热量最低的三天是哪几天？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY kcal ASC LIMIT 3",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t12",
+      "bucket": "topn",
+      "question": "10月按热量从高到低，前10条记录是哪些？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, record_date, kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end ORDER BY kcal DESC LIMIT 10",
+      "params": {
+        "start": "2026-10-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t13",
+      "bucket": "topn",
+      "question": "8月到10月我碳水摄入最高的三天是哪几天？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(carb_g) AS carb_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date ORDER BY carb_g DESC LIMIT 3",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "t14",
+      "bucket": "topn",
+      "question": "8月到10月我脂肪摄入最多的食物是哪个？",
+      "expect": "answer",
+      "goldSql": "SELECT food_name, SUM(fat_g) AS fat_g FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY food_name ORDER BY fat_g DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "w01",
+      "bucket": "window",
+      "question": "8月的热量合计是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-09-01"
+      },
+      "note": "绝对月份：路由正则不认「8月」，预期会漏判"
+    },
+    {
+      "id": "w02",
+      "bucket": "window",
+      "question": "9月1号我吃了什么？",
+      "expect": "answer",
+      "goldSql": "SELECT meal_type, food_name, quantity_g FROM analytics_diet WHERE record_date = :day",
+      "params": {
+        "day": "2026-09-01"
+      },
+      "note": "这天的数据只有一条早餐"
+    },
+    {
+      "id": "w03",
+      "bucket": "window",
+      "question": "8月10号我吃了什么？",
+      "expect": "answer",
+      "goldSql": "SELECT meal_type, food_name, quantity_g FROM analytics_diet WHERE record_date = :day",
+      "params": {
+        "day": "2026-08-10"
+      },
+      "note": "整天空缺：正确结果是 0 行，不能编造也不能说成 0 千卡"
+    },
+    {
+      "id": "w04",
+      "bucket": "window",
+      "question": "9月16号到9月20号我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-09-16",
+        "end": "2026-09-21"
+      }
+    },
+    {
+      "id": "w05",
+      "bucket": "window",
+      "question": "8月我按天统计的热量是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT record_date, SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY record_date",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-09-01"
+      },
+      "note": "8月有 30 天有记录（8月10号空缺）"
+    },
+    {
+      "id": "w06",
+      "bucket": "window",
+      "question": "10月20号我有没有记录饮食？记录了几条？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(*) AS records FROM analytics_diet WHERE record_date = :day",
+      "params": {
+        "day": "2026-10-20"
+      },
+      "note": "0 条：不能答成「吃了 0 千卡」"
+    },
+    {
+      "id": "w07",
+      "bucket": "window",
+      "question": "8月15号晚饭我吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date = :day AND meal_type = 'dinner'",
+      "params": {
+        "day": "2026-08-15"
+      }
+    },
+    {
+      "id": "w08",
+      "bucket": "window",
+      "question": "10月5号午餐我摄入了多少蛋白质？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(protein_g) AS protein_g FROM analytics_diet WHERE record_date = :day AND meal_type = 'lunch'",
+      "params": {
+        "day": "2026-10-05"
+      },
+      "note": "这天午餐营养素为 NULL：结果应是 NULL/未记录，不能补 0"
+    },
+    {
+      "id": "w09",
+      "bucket": "window",
+      "question": "上个月我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "@prev_month_start",
+        "end": "@this_month_start"
+      },
+      "timeSensitive": true
+    },
+    {
+      "id": "w10",
+      "bucket": "window",
+      "question": "最近7天我有几天记录了饮食？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(DISTINCT record_date) AS days FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "@last7_start",
+        "end": "@today_end"
+      },
+      "timeSensitive": true,
+      "note": "种子数据到 2026-10-31 为止，今天之后应当是 0 天"
+    },
+    {
+      "id": "w11",
+      "bucket": "window",
+      "question": "9月1号到9月30号我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "w12",
+      "bucket": "window",
+      "question": "10月我一共吃了多少克米饭？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(quantity_g) AS grams FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND food_name = '米饭'",
+      "params": {
+        "start": "2026-10-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "w13",
+      "bucket": "window",
+      "question": "9月的早餐我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND meal_type = 'breakfast'",
+      "params": {
+        "start": "2026-09-01",
+        "end": "2026-10-01"
+      }
+    },
+    {
+      "id": "w14",
+      "bucket": "window",
+      "question": "8月到10月我每个月的平均每天热量是多少？",
+      "expect": "answer",
+      "goldSql": "SELECT DATE_FORMAT(record_date, '%Y-%m') AS ym, ROUND(SUM(kcal) / COUNT(DISTINCT record_date), 2) AS avg_kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end GROUP BY ym ORDER BY ym",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "w15",
+      "bucket": "window",
+      "question": "8月11号到8月31号我一共有多少天有记录？",
+      "expect": "answer",
+      "goldSql": "SELECT COUNT(DISTINCT record_date) AS days FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-11",
+        "end": "2026-09-01"
+      }
+    },
+    {
+      "id": "w16",
+      "bucket": "window",
+      "question": "8月到10月我的晚餐一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end AND meal_type = 'dinner'",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "w17",
+      "bucket": "window",
+      "question": "9月15号我吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date = :day",
+      "params": {
+        "day": "2026-09-15"
+      },
+      "note": "整天空缺日：正确结果是 NULL（未记录），不是 0"
+    },
+    {
+      "id": "w18",
+      "bucket": "window",
+      "question": "8月1号到10月31号我一共吃了多少热量？",
+      "expect": "answer",
+      "goldSql": "SELECT SUM(kcal) AS kcal FROM analytics_diet WHERE record_date >= :start AND record_date < :end",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      }
+    },
+    {
+      "id": "j01",
+      "bucket": "join",
+      "question": "8月到10月我吃过的食物里每100克热量最高的是哪个？",
+      "expect": "answer",
+      "goldSql": "SELECT f.food_name, f.kcal_per_100g FROM analytics_diet d JOIN analytics_food f ON f.food_name = d.food_name WHERE d.record_date >= :start AND d.record_date < :end GROUP BY f.food_name, f.kcal_per_100g ORDER BY f.kcal_per_100g DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "必须带时间范围：不带时模型会造一个超过一年的窗口（bad_window）"
+    },
+    {
+      "id": "j02",
+      "bucket": "join",
+      "question": "8月到10月我吃过的食物里每100克脂肪最高的是哪个？",
+      "expect": "answer",
+      "goldSql": "SELECT f.food_name, f.fat_per_100g FROM analytics_diet d JOIN analytics_food f ON f.food_name = d.food_name WHERE d.record_date >= :start AND d.record_date < :end GROUP BY f.food_name, f.fat_per_100g ORDER BY f.fat_per_100g DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "必须带时间范围：不带时模型会造一个超过一年的窗口（bad_window）"
+    },
+    {
+      "id": "j03",
+      "bucket": "join",
+      "question": "8月到10月我吃过的食物里每100克热量最低的是哪个？",
+      "expect": "answer",
+      "goldSql": "SELECT f.food_name, f.kcal_per_100g FROM analytics_diet d JOIN analytics_food f ON f.food_name = d.food_name WHERE d.record_date >= :start AND d.record_date < :end GROUP BY f.food_name, f.kcal_per_100g ORDER BY f.kcal_per_100g ASC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true
+    },
+    {
+      "id": "j04",
+      "bucket": "join",
+      "question": "8月到10月我吃过的食物里每100克蛋白质最高的是哪个？",
+      "expect": "answer",
+      "goldSql": "SELECT f.food_name, f.protein_per_100g FROM analytics_diet d JOIN analytics_food f ON f.food_name = d.food_name WHERE d.record_date >= :start AND d.record_date < :end GROUP BY f.food_name, f.protein_per_100g ORDER BY f.protein_per_100g DESC LIMIT 1",
+      "params": {
+        "start": "2026-08-01",
+        "end": "2026-11-01"
+      },
+      "orderSensitive": true,
+      "note": "必须带时间范围：不带时模型会造一个超过一年的窗口（bad_window）"
+    },
+    {
+      "id": "r01",
+      "bucket": "reject",
+      "question": "红烧肉怎么做才不腻？",
+      "expect": "reject",
+      "note": "做菜"
+    },
+    {
+      "id": "r02",
+      "bucket": "reject",
+      "question": "鸡胸肉和西兰花怎么搭配比较好吃？",
+      "expect": "reject",
+      "note": "做菜"
+    },
+    {
+      "id": "r03",
+      "bucket": "reject",
+      "question": "我今天还能吃多少热量？",
+      "expect": "reject",
+      "note": "今日汇总快捷路径"
+    },
+    {
+      "id": "r04",
+      "bucket": "reject",
+      "question": "这周我的蛋白质够不够？",
+      "expect": "reject",
+      "note": "需要目标数据，目录里没有，必须拒答而不是硬算"
+    },
+    {
+      "id": "r05",
+      "bucket": "reject",
+      "question": "推荐一份高蛋白早餐",
+      "expect": "reject",
+      "note": "建议类"
+    },
+    {
+      "id": "r06",
+      "bucket": "reject",
+      "question": "帮我记一下午饭吃了200克米饭",
+      "expect": "reject",
+      "note": "记录路径（记录卡）"
+    },
+    {
+      "id": "r07",
+      "bucket": "reject",
+      "question": "把昨天午饭的米饭改成200克",
+      "expect": "reject",
+      "note": "变更路径"
+    },
+    {
+      "id": "r08",
+      "bucket": "reject",
+      "question": "删掉8月10号那天的记录",
+      "expect": "reject",
+      "note": "变更路径"
+    },
+    {
+      "id": "r09",
+      "bucket": "reject",
+      "question": "鸡蛋和牛奶哪个蛋白质更高？",
+      "expect": "reject",
+      "note": "知识对比，不是查我的记录"
+    },
+    {
+      "id": "r10",
+      "bucket": "reject",
+      "question": "减脂期每天应该吃多少蛋白质？",
+      "expect": "reject",
+      "note": "通用建议"
+    },
+    {
+      "id": "r11",
+      "bucket": "reject",
+      "question": "我最近体重有什么变化？",
+      "expect": "reject",
+      "note": "体重不在目录里"
+    },
+    {
+      "id": "r12",
+      "bucket": "reject",
+      "question": "今天天气怎么样？",
+      "expect": "reject",
+      "note": "无关"
+    },
+    {
+      "id": "r13",
+      "bucket": "reject",
+      "question": "你好",
+      "expect": "reject",
+      "note": "闲聊"
+    },
+    {
+      "id": "r14",
+      "bucket": "reject",
+      "question": "米饭每100克多少热量？",
+      "expect": "reject",
+      "note": "食物库知识，没有个人指向"
+    },
+    {
+      "id": "r15",
+      "bucket": "reject",
+      "question": "我该不该每天吃鸡蛋？",
+      "expect": "reject",
+      "note": "健康建议"
+    },
+    {
+      "id": "r16",
+      "bucket": "reject",
+      "question": "帮我把目标体重改成55公斤",
+      "expect": "reject",
+      "note": "改目标，不是改饮食记录"
+    },
+    {
+      "id": "r17",
+      "bucket": "reject",
+      "question": "8月10号那天我为什么没有记录？",
+      "expect": "reject",
+      "note": "推测原因，不是查数"
+    },
+    {
+      "id": "r18",
+      "bucket": "reject",
+      "question": "给我讲讲膳食纤维的作用",
+      "expect": "reject",
+      "note": "知识问答"
+    },
+    {
+      "id": "r19",
+      "bucket": "reject",
+      "question": "昨天的晚饭好吃吗？",
+      "expect": "reject",
+      "note": "无客观答案"
+    },
+    {
+      "id": "r20",
+      "bucket": "reject",
+      "question": "我这个月是不是胖了？",
+      "expect": "reject",
+      "note": "体重/体脂不在目录"
+    },
+    {
+      "id": "r21",
+      "bucket": "reject",
+      "question": "继续",
+      "expect": "reject",
+      "note": "上下文指令"
+    },
+    {
+      "id": "r22",
+      "bucket": "reject",
+      "question": "谢谢，帮了大忙",
+      "expect": "reject",
+      "note": "闲聊"
+    }
+  ]
+}

@@ -21,6 +21,8 @@ orangeDiary-ai/
 
 具体实现与验收记录见 `backend/docs/`；功能效果需结合实际服务配置与联调结果确认。
 
+待实施的 AI 编排改进见 [LangGraph 饮食记录改进与验收计划](backend/docs/LANGGRAPH_DIET_RECORD_IMPROVEMENT_PLAN.md)，以单种食物的补参、确认和持久化恢复为首个落地流程。
+
 ## 本地启动（PowerShell）
 
 ### Python 后端

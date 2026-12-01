@@ -19,7 +19,7 @@ from app.rag.limiter import BusyError
 from app.rag.retrieval.vector import VectorStoreError
 from app.rag.runtime import limiter_for, service_for
 from app.rag.schemas import DOMAIN_NUTRITION
-from app.rag.service import RagNotReady
+from app.rag.service import IndexMismatch, RagNotReady
 
 log = logging.getLogger("orange-diary-ai.rag.chat")
 
@@ -138,8 +138,12 @@ async def search(
     except BusyError as error:
         log.info("[AI知识检索] 容量不足被限流, retryAfterMs=%d", int(error.retry_after_seconds * 1000))
         return RagResult.saturated(error.retry_after_seconds)
+    except IndexMismatch as error:
+        # 模型与索引错位：把原因原样打进日志，否则只会看到"没有资料"。
+        log.error("[AI知识检索] 索引与 embedding 模型不匹配，检索已停用: %s", error)
+        return None
     except (CircuitOpenError, RagNotReady, EmbeddingError, VectorStoreError) as error:
-        log.warning("[AI知识检索] 检索不可用已降级: %s", error.__class__.__name__)
+        log.warning("[AI知识检索] 检索不可用已降级: %s: %s", error.__class__.__name__, error)
         return None
     except ValueError as error:
         log.warning("[AI知识检索] 参数被拒: %s", error)

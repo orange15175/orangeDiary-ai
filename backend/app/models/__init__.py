@@ -5,6 +5,7 @@ from app.models.ai import (
     AiConversation,
     AiConversationMessage,
 )
+from app.models.ai_change import AiDietChange
 from app.models.avatar import AvatarUpload
 from app.models.checkin import UserDailyCheckin
 from app.models.community import (
@@ -52,6 +53,7 @@ __all__ = [
     "AiChatTrace",
     "AiConversation",
     "AiConversationMessage",
+    "AiDietChange",
     "AvatarUpload",
     "CommunityReport",
     "DailySummary",

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 
@@ -45,7 +45,11 @@ _UNIT_PATTERN = "公斤|千克|公克|毫升|克|斤|两|kg|g|ml|个|只|碗|份
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 
 # 食物名前面常带的问句前缀；只在这些固定词出现时剥离，避免误伤“我的自制沙拉”。
-_FOOD_PREFIXES = ("我想知道", "我想问一下", "我想问", "请问", "帮我查一下", "帮我看看", "查一下", "了解一下", "想问一下")
+# 复合句的连接词也要算进来："再帮我看看鸡蛋的热量"会整段被当成菜名，去食物库必然零命中。
+_FOOD_PREFIXES = (
+    "我想知道", "我想问一下", "我想问", "请问", "帮我查一下", "帮我看看", "查一下", "了解一下", "想问一下",
+    "再帮我看看", "再帮我查一下", "再查下", "再查一下", "帮我记一下", "问一下", "问下", "另外", "顺便",
+)
 _FOOD_STOPWORDS = ("什么", "啥", "多少", "几", "哪些", "东西", "食物", "早餐", "午餐", "晚餐", "加餐", "记录")
 
 _FOOD_PATTERN = re.compile(
@@ -94,7 +98,7 @@ _COOKING_DISH_QUERY = re.compile(
 _COOKING_DISH_WANT = re.compile(
     r"(?:我想吃|想吃|我想做|想做|我要做|帮我做|教我做)(?:一)?(?:道|个|份)?(?P<dish>[\u4e00-\u9fff]{2,10})"
 )
-_COOKING_INGREDIENT_QUERY = re.compile(r"能做什么|可以做什么|做什么菜|做什么好|推荐(?:个|一道|一个)菜|来一道")
+_COOKING_INGREDIENT_QUERY = re.compile(r"能做什么|可以做什么|做什么菜|做什么好|推荐(?:个|一道|一个|些)?[\u4e00-\u9fff]{0,6}菜|来一道")
 # "我有辣椒、五花肉和鸡腿"：只取人称之后到句末的片段，再按分隔符拆。
 _COOKING_STOCK = re.compile(
     r"(?:我有|家里有|冰箱里有|还剩|剩下|(?<!没)有)(?P<items>[^，。？！?,]{2,40})"
@@ -156,7 +160,7 @@ def _cooking_params(message: str) -> dict[str, ParamValue]:
     # 「辣椒、五花肉、鸡腿能做什么」没有"有"字，食材直接列在问句前面。
     if "ingredients" not in params and _COOKING_INGREDIENT_QUERY.search(message):
         head = re.split(r"能做什么|可以做什么|做什么菜|做什么好|推荐|来一道", message)[0]
-        head = re.sub(r"^(?:晚上|中午|早上|今天|明天|今晚|我|家里|冰箱里|还剩|剩下)+", "", head).strip("，,、 的")
+        head = re.sub(r"^(?:晚上|中午|早上|今天|明天|今晚|我|家里|冰箱里|还剩|剩下|顺便|另外|再)+", "", head).strip("，,、 的")
         if 2 <= len(head) <= 40:
             items = [
                 item.strip()
@@ -348,6 +352,11 @@ def _parse_duration_minutes(text: str) -> int | None:
     return int(round(minutes)) if minutes > 0 else None
 
 
+def parse_duration_minutes(text: str) -> int | None:
+    """公开的中文时长解析：运动任务与意图层共用同一套换算，避免两处口径漂移。"""
+    return _parse_duration_minutes(text)
+
+
 def _exercise_params(message: str) -> dict[str, ParamValue]:
     """提取运动消耗查询的项目和时长。"""
     matched = _EXERCISE_PATTERN.search(message)
@@ -411,7 +420,7 @@ INTENT_RULES = (
     # 不给 conflict_group，才能和记录意图并存，供编排层拆分处理。
     IntentRule("cooking", "answer_cooking", 85, None,
                (r"怎么做|怎么烧|怎么炒|怎么炖|怎么煮|怎么煎|怎么蒸|怎么拌|如何做|做法|教程",
-                r"能做什么|可以做什么|做什么菜|做什么好|推荐个菜|推荐一道|来一道",
+                r"能做什么|可以做什么|做什么菜|做什么好|推荐(?:个|一道|一个|些)?[\u4e00-\u9fff]{0,6}菜|来一道",
                 r"我想吃|想吃|我想做|想做",
                 r"第[一二三四五1-5]道|就做第"), _cooking_params),
     IntentRule("daily_summary", "get_today_summary", 80, None,
@@ -434,23 +443,125 @@ def normalize_message(message: str) -> str:
     return re.sub(r"\s+", "", message.strip().lower())
 
 
-def detect_intents(message: str) -> list[IntentMatch]:
-    """返回所有互不冲突的意图；真正不同的任务会被保留以便并行查询。"""
-    # 规则层先给出低成本、确定性的候选意图。
-    normalized = normalize_message(message)
+# 分句：标点 + 无歧义连接词。刻意不切“再/还有”——
+# “再吃一点”“还有多少热量”是同一个诉求，切开反而丢语义。
+_CLAUSE_SEPARATOR = re.compile(r"[，。；;！!？?\n]+|然后|接着|另外|顺便")
+
+# 指代菜名：脱离上一个分句没有意义，不能直接拿去检索。
+_PRONOUN_DISHES = ("这个菜", "那个菜", "这道菜", "那道菜", "这个", "那个", "这道", "那道", "该菜", "此菜", "它")
+
+
+def split_clauses(message: str) -> list[str]:
+    """把一句话按标点与连接词切成多个诉求片段。
+
+    单句输入返回长度为 1 的列表，调用方据此保持原有单句路径不变。
+    """
+    parts = (part.strip() for part in _CLAUSE_SEPARATOR.split(normalize_message(message)))
+    return [part for part in parts if part]
+
+
+def _is_pronoun_dish(name: str) -> bool:
+    return any(name == word or name.startswith(word) for word in _PRONOUN_DISHES)
+
+
+def _inherit_food_name(match: IntentMatch, last_food: str | None) -> IntentMatch:
+    """「这个菜热量高吗」里的菜名是上一分句的宾语，继承不到就保持原样交给追问。"""
+    if not last_food or match.name not in ("food_nutrition", "food_record"):
+        return match
+    name = str(match.params.get("food_name") or "")
+    if not name or not _is_pronoun_dish(name):
+        return match
+    return replace(match, params={**match.params, "food_name": last_food})
+
+
+def _detect_clause(clause: str) -> list[IntentMatch]:
+    """单句规则匹配；原 `detect_intents` 的主体，供整句与分句两条路径共用。"""
     candidates: list[IntentMatch] = []
     for rule in INTENT_RULES:
-        if not any(re.search(pattern, normalized) for pattern in rule.patterns):
+        if not any(re.search(pattern, clause) for pattern in rule.patterns):
             continue
-        if rule.name == "exercise_calorie" and not any(hint in normalized for hint in _EXERCISE_HINTS):
+        if rule.name == "exercise_calorie" and not any(hint in clause for hint in _EXERCISE_HINTS):
             continue
-        params = rule.extractor(normalized)
+        params = rule.extractor(clause)
         if rule.required_fields and not params:
             # “今天还有多少热量”不是食物名称缺失，不应该误触发食物追问。
             continue
         missing_fields = tuple(field for field in rule.required_fields if not params.get(field))
         candidates.append(IntentMatch(rule.name, rule.tool_name, rule.priority, rule.conflict_group, params, missing_fields))
     return _merge_intents(candidates)
+
+
+def analyze_intents(message: str) -> tuple[list[IntentMatch], dict]:
+    """识别一句话里的全部意图，并返回合并过程的统计。
+
+    `collapsed` 统计"同一类意图出现了多次但只保留一条"的次数（例如一句话记两样食物）。
+    这类情况本轮只处理第一条，由编排层显式告知用户，不静默丢弃。
+    """
+    clauses = split_clauses(message)
+    if len(clauses) <= 1:
+        single = _detect_clause(clauses[0] if clauses else "")
+        return single, {"clauses": len(clauses), "collapsed": 0, "dropped": 0, "unresolved": ()}
+
+    merged: dict[str, IntentMatch] = {}
+    counts: dict[str, int] = {}
+    unresolved: list[str] = []
+    last_food: str | None = None
+    for clause in clauses:
+        matches = _detect_clause(clause)
+        if not matches:
+            unresolved.append(clause)
+        for match in matches:
+            match = _inherit_food_name(match, last_food)
+            # 跨分句按**意图名**合并：同一分句内的互斥（"红烧肉热量"vs"吃了红烧肉"）
+            # 已由 `_detect_clause` 的冲突组处理，这里再按组合并会把
+            # "吃了米饭，再查鸡蛋热量"里的记录整条吃掉。
+            key = match.name
+            counts[key] = counts.get(key, 0) + 1
+            existing = merged.get(key)
+            if existing is None or match.priority > existing.priority:
+                merged[key] = match
+        for match in matches:
+            food = str(match.params.get("food_name") or "") if match.name in ("food_nutrition", "food_record") else ""
+            if food and not _is_pronoun_dish(food):
+                last_food = food
+
+    collapsed = sum(count - 1 for count in counts.values() if count > 1)
+    _merge_cooking_constraints(merged, normalize_message(message))
+    return (
+        sorted(merged.values(), key=lambda item: item.priority, reverse=True),
+        {
+            "clauses": len(clauses),
+            "collapsed": collapsed,
+            "dropped": collapsed,
+            "unresolved": tuple(unresolved),
+        },
+    )
+
+
+def _merge_cooking_constraints(merged: dict[str, IntentMatch], message: str) -> None:
+    """过敏原/忌口/人数是整句约束，不是某一个分句的槽位。
+
+    "花生过敏，红烧肉怎么做，2人份" 切开后约束会落在没有意图的分句里，
+    只靠分句识别就会把它们丢掉，导致菜谱按默认 2 人份、过敏原为空。
+    这里只补这三类整句约束，不补菜名/食材（那些是分句自己的）。
+    """
+    match = merged.get("cooking")
+    if match is None:
+        return
+    global_params = _cooking_params(message)
+    filled = {
+        key: global_params[key]
+        for key in ("allergens", "excluded_ingredients", "servings")
+        if key in global_params and key not in match.params
+    }
+    if filled:
+        merged["cooking"] = replace(match, params={**match.params, **filled})
+
+
+def detect_intents(message: str) -> list[IntentMatch]:
+    """返回所有互不冲突的意图；真正不同的任务会被保留以便并行查询。"""
+    # 规则层先给出低成本、确定性的候选意图。
+    return analyze_intents(message)[0]
 
 
 def normalize_intents(message: str) -> tuple:

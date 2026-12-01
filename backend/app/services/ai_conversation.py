@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime
@@ -70,6 +71,92 @@ def truncate(value: str | None, limit: int) -> str:
     return value if len(value) <= limit else value[:limit] + "…"
 
 
+# 单条消息里存放的结果快照上限。500 行的表格一般 30–80KB，256KB 是留够余量
+# 又能挡住"模型返回一万行"的边界：超过就按行折半，绝不整条丢弃。
+DATA_RESULT_MAX_BYTES = 256_000
+
+
+def serialize_data_result(result: dict[str, Any] | None) -> str | None:
+    """把结果 DTO 序列化成一列文本；超大结果按行折半并如实标注。
+
+    截断标记不复用 `truncated` 的语义（那个表示"SQL 结果被行数上限截断"），
+    这里另给 `historyNote`，避免历史里看到 `truncated=true` 却分不清是哪一种。
+    """
+    if not result:
+        return None
+
+    rows = list(result.get("rows") or [])
+
+    def dump(kept: list[Any]) -> str:
+        if len(kept) == len(rows):
+            return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        trimmed = {
+            **result,
+            "rows": kept,
+            "rowCount": len(kept),
+            "historyNote": f"结果较大，历史中仅保留前 {len(kept)} 行",
+        }
+        return json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
+
+    try:
+        payload = dump(rows)
+    except (TypeError, ValueError):
+        # 结果里有不可序列化的对象（不该发生，但别为此让整条回答写不进去）。
+        log.warning("数据查询结果无法序列化，只保留正文")
+        return None
+
+    kept = rows
+    while len(payload.encode("utf-8")) > DATA_RESULT_MAX_BYTES and kept:
+        kept = kept[: len(kept) // 2]
+        payload = dump(kept)
+    if len(payload.encode("utf-8")) > DATA_RESULT_MAX_BYTES:
+        # 连一行的字段都放不下：宁可不存，也不要写半截 JSON 让历史解析失败。
+        log.warning("数据查询结果过大且无法按行裁剪，跳过持久化")
+        return None
+    return payload
+
+
+CHANGE_PREVIEW_MAX_BYTES = 64 * 1024
+
+
+def serialize_change_preview(preview: dict[str, Any] | None) -> str | None:
+    """变更预览快照。最多 20 条目标行，不做按行裁剪——放不下就整张不存。"""
+    if not preview:
+        return None
+    try:
+        payload = json.dumps(preview, ensure_ascii=False, separators=(",", ":"), default=str)
+    except (TypeError, ValueError):
+        log.warning("变更预览无法序列化，跳过持久化")
+        return None
+    if len(payload.encode("utf-8")) > CHANGE_PREVIEW_MAX_BYTES:
+        log.warning("变更预览过大，跳过持久化")
+        return None
+    return payload
+
+
+def load_change_preview(raw: str | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        log.warning("历史消息里的变更预览无法解析，已跳过")
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def load_data_result(raw: str | None) -> dict[str, Any] | None:
+    """历史接口读回结果快照。解析失败按"没有结果"处理，不阻断整页历史。"""
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        log.warning("历史消息里的数据结果无法解析，已跳过")
+        return None
+    return value if isinstance(value, dict) else None
+
+
 class ConversationService:
     def __init__(
         self,
@@ -123,7 +210,12 @@ class ConversationService:
         return conversation
 
     async def append_message(
-        self, conversation: AiConversation, role: str, content: str
+        self,
+        conversation: AiConversation,
+        role: str,
+        content: str,
+        data_result: dict[str, Any] | None = None,
+        change_preview: dict[str, Any] | None = None,
     ) -> AiConversationMessage:
         """追加一条消息并立即提交。
 
@@ -141,7 +233,9 @@ class ConversationService:
         last_error: Exception | None = None
         for _ in range(2):
             try:
-                return await self._append_once(conversation_id, role, content)
+                return await self._append_once(
+                    conversation_id, role, content, data_result, change_preview
+                )
             except IntegrityError as error:
                 last_error = error
                 await self._db.rollback()
@@ -149,7 +243,12 @@ class ConversationService:
         raise last_error
 
     async def _append_once(
-        self, conversation_id: int, role: str, content: str
+        self,
+        conversation_id: int,
+        role: str,
+        content: str,
+        data_result: dict[str, Any] | None = None,
+        change_preview: dict[str, Any] | None = None,
     ) -> AiConversationMessage:
         locked = await self._db.scalar(
             select(AiConversation)
@@ -168,13 +267,22 @@ class ConversationService:
             message_sequence=(latest or 0) + 1,
             role=role,
             content=content,
+            data_result=serialize_data_result(data_result),
+            change_preview=serialize_change_preview(change_preview),
         )
         self._db.add(message)
         locked.last_message_at = datetime.now()
         await self._db.commit()
         return message
 
-    async def append_message_by_id(self, conversation_id: int, role: str, content: str) -> None:
+    async def append_message_by_id(
+        self,
+        conversation_id: int,
+        role: str,
+        content: str,
+        data_result: dict[str, Any] | None = None,
+        change_preview: dict[str, Any] | None = None,
+    ) -> None:
         """用**独立会话**追加一条消息。
 
         客户端在流式过程中断线时，请求那个会话已经不可靠（生成器正在被关闭，
@@ -185,7 +293,9 @@ class ConversationService:
             service = ConversationService(db, self._settings, session_factory=self._session_factory)
             for _ in range(2):
                 try:
-                    await service._append_once(conversation_id, role, content)
+                    await service._append_once(
+                        conversation_id, role, content, data_result, change_preview
+                    )
                     return
                 except IntegrityError:
                     await db.rollback()

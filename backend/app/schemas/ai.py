@@ -13,6 +13,10 @@ class AiChatRequest(BaseModel):
     # 已废弃：当前每个用户只有一个默认会话，后端会忽略该字段。
     # 保留解析是为了不让老版本前端（仍带这个字段）被 400 挡掉。
     conversationId: str | None = None
+    # 饮食任务：带 taskId 表示"这句话是在补充/确认某个任务"。
+    # 不带时由服务端按"本人活跃任务 → 新意图"的顺序自行判断。
+    taskId: str | None = None
+    expectedVersion: int | None = None
 
     @field_validator("message")
     @classmethod

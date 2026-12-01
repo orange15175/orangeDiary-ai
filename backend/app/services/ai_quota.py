@@ -22,6 +22,7 @@ log = logging.getLogger("orange-diary-ai.ai_quota")
 
 _SOURCE = "ai"
 _ACTION = "chat"
+_DATA_ACTION = "data"
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,44 @@ class AiQuota:
         if ticket is None:
             return
         await self._limiter.refund(_SOURCE, _ACTION, ticket.user_id, ticket.buckets)
+
+    async def acquire_data(self, user_id: int, is_admin: bool = False) -> QuotaTicket | None:
+        """数据查询的独立日配额（默认 20 次/天，不占聊天的 50 次）。
+
+        为什么要单独一个计数器：一次数据查询要调两次模型（生成 SQL + 解读），
+        成本约是普通问答的两倍。共用次数的话，用户问 20 条数据就把当天的聊天
+        额度用光了；分开计则只掐最贵的那条路，普通聊天体验不变。
+
+        三条口径与聊天配额一致：Redis 不可用放行、失败退还、管理员免限。
+        """
+        if user_id is None:
+            return None
+        if self._settings.ai_quota_admin_exempt and is_admin:
+            return None
+
+        limit = self._settings.text_to_sql_daily_limit
+        buckets = [local_day("day", limit, 1)]
+        try:
+            denied = await self._limiter.consume(_SOURCE, _DATA_ACTION, user_id, buckets)
+        except LimiterUnavailable as error:
+            log.warning(
+                "[AI配额] 限流存储不可用，数据查询本次放行 userId=%s error=%s", user_id, error
+            )
+            return None
+        if denied is None:
+            return QuotaTicket(user_id, buckets)
+        log.info("[AI配额] 数据查询日上限用尽 userId=%s limit=%s", user_id, limit)
+        raise BusinessError(
+            429,
+            f"今日数据查询次数已用完（每日 {limit} 次），明天 0 点恢复；普通聊天不受影响",
+            denied.ttl_seconds,
+        )
+
+    async def refund_data(self, ticket: QuotaTicket | None) -> None:
+        """没拿到表格就退还数据查询额度：模型判定"不是数据查询"或执行失败时用。"""
+        if ticket is None:
+            return
+        await self._limiter.refund(_SOURCE, _DATA_ACTION, ticket.user_id, ticket.buckets)
 
 
 def build_quota(settings: Settings) -> AiQuota:

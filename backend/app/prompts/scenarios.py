@@ -1,5 +1,10 @@
 """Versioned prompts and generation policies owned by the Python AI service."""
 from dataclasses import dataclass
+from app.prompts.data_query_prompt import (
+    DATA_ANSWER_PROMPT,
+    DATA_CHANGE_PROMPT,
+    DATA_SQL_PROMPT,
+)
 from app.prompts.intent_prompt import INTENT_CLASSIFICATION_PROMPT
 
 
@@ -22,7 +27,10 @@ CHAT_PROMPT = """你是 Orange Diary 的健康饮食助手，使用中文，回�
 已有上下文数据时直接回答，不重复欢迎语。不能根据未记录推断没有进食或运动。
 参考资料不足时提出1~2个澄清问题；仍无法回答则说明参考资料不足。
 资料冲突时优先使用更新时间较近的资料，否则说明冲突。
-不要输出推理过程。工具仅用于查询，不能替用户确认写入记录。应用可以生成饮食和运动确认卡，由用户核对后点击保存；不要声称只能手动到其他页面记录，不要在保存前声称已记录。"""
+不要输出推理过程。工具仅用于查询，不能替用户确认写入记录。应用可以生成饮食和运动确认卡，由用户核对后点击保存；不要声称只能手动到其他页面记录，不要在保存前声称已记录。
+只有本次真的附带了确认卡时才说「请核对下方记录卡」「请核对记录卡」；没有卡就禁止说这两句，也不要说「已确认」。用户想修改**已经保存**的记录时，最多只说「当前助手不能直接修改已保存记录」。这是硬性禁令：禁止出现「在 App 的记录里」「到记录页」「找到那条记录调整」等任何指引——现有应用没有修改已保存饮食记录的入口，说了就是编造；也不要说已经改好，不要许诺一张不会出现的卡。
+多日、月度、趋势或要图表的**饮食**问题，只能依据本次提供的数据回答：这次没取到就直说"这次没取到多日数据"并给出可执行的下一步，不要用别的轮次查到的结论顶替。不要指引用户去应用的统计页、报告页，也不要说"有周/月热量曲线"——这两类页面不存在（只有体重页有体重曲线，与饮食无关）。
+引用历史对话里出现过的数值时，要说明是"上次查到的"，不要把它和"这次查不到"并列陈述。"""
 
 SUMMARY_PROMPT = """你负责压缩 Orange Diary 饮食助手的历史对话，中文输出最多1200字。
 只保留稳定的饮食偏好、明确忌口、训练习惯、长期目标和已确认的结论。
@@ -85,8 +93,12 @@ COOKING_PROMPT = """你是 Orange Diary 的做菜助手，在统一聊天里回�
 8. 只回答做菜，不要生成饮食/运动记录卡，也不要声称已经帮用户保存了什么。
 不要输出推理过程。"""
 
-SCENARIOS = {    "diary-chat": Scenario(CHAT_PROMPT, 2048, 60, allow_tools=True),
-    "diary-chat-stream": Scenario(CHAT_PROMPT, 2048, 90, allow_tools=True),
+SCENARIOS = {
+    # v2（2026-11-30）：禁止指引不存在的统计/报告页与"热量曲线"，禁止用其他轮次结论
+    # 顶替本次取不到的多日数据。起因是用户问"最近一个月热量对比图"，在数据查询关闭时
+    # 回答先说"查不到逐日数据"，又直接给出上个月的极值，还把用户引到一个不存在的报告页。
+    "diary-chat": Scenario(CHAT_PROMPT, 2048, 60, allow_tools=True, version="v5"),
+    "diary-chat-stream": Scenario(CHAT_PROMPT, 2048, 90, allow_tools=True, version="v5"),
     "conversation-summary": Scenario(SUMMARY_PROMPT, 1800, 30),
     "intent-classification": Scenario(INTENT_CLASSIFICATION_PROMPT, 500, 20),
     "query-rewrite": Scenario(QUERY_REWRITE_PROMPT, 300, 20),
@@ -98,4 +110,16 @@ SCENARIOS = {    "diary-chat": Scenario(CHAT_PROMPT, 2048, 60, allow_tools=True)
     # 这里置 True 只为了开流；调用方 `_stream_round` 对做菜场景不传 tools。
     "cooking-stream": Scenario(COOKING_PROMPT, 1800, 90, allow_tools=True),
     "chef": Scenario(CHEF_PROMPT, 1600, 45),
+    # text-to-SQL：只输出 JSON 计划，不需要工具，也不允许流式（计划要整体校验）。
+    # v2（2026-11-29）：补"唯一答案用 LIMIT 1、分组不要 LIMIT"的约束，
+    # 起因是评估里 6/72 条把"哪一餐最高"答成了整张排名。
+    # v3（2026-11-29）：没有时间范围时默认最近 90 天。起因是"我吃过的食物里…"
+    # 这类问句模型会自己造一个跨年窗口，被窗口校验拒掉，整题回落成普通聊天。
+    "data-sql": Scenario(DATA_SQL_PROMPT, 900, 20, version="v5"),
+    # 结果解读只拿已执行的数据，不给工具，避免它再去查一遍或"顺手"生成图表代码。
+    "data-answer": Scenario(DATA_ANSWER_PROMPT, 600, 25),
+    # 变更计划同样只输出 JSON；温度与 data-sql 一致，避免同一目标被随机改写。
+    # v2（2026-11-29）：允许 changes.record_date（改日期）。改食物仍走 unsupported，
+    # 因为营养快照要整套重算，语义接近删除+新建。
+    "data-change": Scenario(DATA_CHANGE_PROMPT, 900, 20, version="v2"),
 }

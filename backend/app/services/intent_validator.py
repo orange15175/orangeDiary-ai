@@ -73,6 +73,8 @@ MAX_QUANTITY = 9999.0
 MAX_DURATION_MIN = 1440
 MAX_REPLY_LENGTH = 400
 MAX_SLOT_TEXT_LENGTH = 200
+# 一句话最多解析 4 个意图：再多也不该在一条消息里处理完，只会让预取放大。
+MAX_SEMANTIC_INTENTS = 4
 
 
 def strip_code_fence(text: str) -> str:
@@ -231,6 +233,29 @@ def canonicalize_slots(intent: str, raw_slots: object) -> tuple[dict, tuple[str,
     slots = normalize_slots(raw_slots)
     missing = tuple(field for field in REQUIRED_SLOTS.get(intent, ()) if not slots.get(field))
     return slots, missing
+
+
+def normalize_semantic_batch(body: dict) -> dict:
+    """把模型输出规范化为**多意图**结构。
+
+    提示词要求复合句输出两个 intent，但早期解析只读 `body["intent"]`（单数），
+    模型按数组返回时会落到 `intent=None` → 被判成 clarification，整轮回答变成
+    "请再具体描述"。这里同时接受 `intents: [...]` 与单个对象，旧格式保持可用。
+    """
+    raw_items = body.get("intents")
+    if isinstance(raw_items, list):
+        items = [item for item in raw_items if isinstance(item, dict)][:MAX_SEMANTIC_INTENTS]
+    else:
+        items = [body]
+    normalized = [normalize_semantic_result(item) for item in items]
+    # 顶层 reply 优先，其次取第一个非空的分意图 reply，避免复合句丢追问文案。
+    reply = _optional_text(body.get("reply"), MAX_REPLY_LENGTH)
+    if reply is None:
+        for item in normalized:
+            if item["reply"]:
+                reply = item["reply"]
+                break
+    return {"intents": normalized, "reply": reply}
 
 
 def normalize_semantic_result(body: dict) -> dict:

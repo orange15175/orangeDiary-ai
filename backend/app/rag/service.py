@@ -34,6 +34,14 @@ class RagNotReady(RuntimeError):
     """检索资源缺失（索引未构建、集合不存在等），属于部署问题而非“没有答案”。"""
 
 
+class IndexMismatch(RagNotReady):
+    """当前配置的 embedding 模型/维度与索引清单不一致。
+
+    这类错误**不能降级**：向量空间已经错位，继续检索只会得到"看起来正常但排序
+    全错"的结果，比直接报错难查得多。所以 `_run` 会把它原样抛出，而不是退回 BM25。
+    """
+
+
 @dataclass(frozen=True)
 class RetrievalHit:
     """一条可追溯的检索结果。"""
@@ -186,6 +194,9 @@ class RetrievalService:
         self._loaded = False
         self._bm25: BM25Index | None = None
         self._documents: dict[str, dict] = {}
+        self._manifest: dict | None = None
+        # 索引构建时的向量维度（清单里读）；为 None 表示清单没记录，跳过校验。
+        self._index_dimension: int | None = None
         self._embedder: OllamaEmbedder | None = None
         self._store: QdrantStore | None = None
 
@@ -200,6 +211,9 @@ class RetrievalService:
             if self.bm25_path is None or not self.bm25_path.is_file():
                 raise RagNotReady(f"BM25 索引不存在: {self.bm25_path}")
             started = time.perf_counter()
+            # 先校验模型再建 embedder：配置和索引不匹配时要立刻失败，
+            # 而不是每次检索都拿错位的向量去搜，静默降质。
+            self._validate_manifest()
             self._bm25 = BM25Index.load(self.bm25_path)
             self._documents = self._load_document_meta()
             self._embedder = OllamaEmbedder(
@@ -230,14 +244,46 @@ class RetrievalService:
         self._embedder.embed(["预热"])
         log.info("Embedding 预热完成，耗时 %.0fms", (time.perf_counter() - started) * 1000)
 
-    def _load_document_meta(self) -> dict[str, dict]:
-        """读取发布清单中的文档元数据，用于补齐 needs_review 等展示字段。"""
+    def _manifest_body(self) -> dict:
+        """读取并缓存索引清单；读不到就返回空字典（保留轻量部署的旧行为）。"""
+        if self._manifest is not None:
+            return self._manifest
         if self.index_manifest_path is None or not self.index_manifest_path.is_file():
-            return {}
+            self._manifest = {}
+            return self._manifest
         try:
             body = json.loads(self.index_manifest_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             log.warning("索引清单不可读，needs_review 将统一按未知处理")
+            body = {}
+        self._manifest = body if isinstance(body, dict) else {}
+        return self._manifest
+
+    def _validate_manifest(self) -> None:
+        """校验"当前配置的模型"和"建索引时用的模型"是同一个。
+
+        换模型不报错的话，检索会用一个向量空间去查另一个空间的点：不抛异常、
+        只是排序变差，表现为"知识库突然不准了"，是最难排查的一类故障。
+        """
+        body = self._manifest_body()
+        if not body:
+            return
+        indexed_model = str(body.get("embedding_model") or "").strip()
+        if indexed_model and indexed_model != self.embedding_model:
+            raise IndexMismatch(
+                f"索引由 {indexed_model} 构建，当前配置 {self.embedding_model}；"
+                "换 embedding 模型必须重建索引"
+            )
+        try:
+            dimension = int(body.get("embedding_dimension") or 0)
+        except (TypeError, ValueError):
+            dimension = 0
+        self._index_dimension = dimension or None
+
+    def _load_document_meta(self) -> dict[str, dict]:
+        """读取发布清单中的文档元数据，用于补齐 needs_review 等展示字段。"""
+        body = self._manifest_body()
+        if not body:
             return {}
         return {
             str(item.get("document_id")): item
@@ -259,6 +305,8 @@ class RetrievalService:
                 self.cache.clear()
             self._embedder = None
             self._store = None
+            self._manifest = None
+            self._index_dimension = None
             self._loaded = False
 
     # ---------- 两个通道 ----------
@@ -272,6 +320,11 @@ class RetrievalService:
         assert self._embedder is not None and self._store is not None
         try:
             vector = self._embedder.embed([query])[0]
+            if self._index_dimension and len(vector) != self._index_dimension:
+                raise IndexMismatch(
+                    f"查询向量 {len(vector)} 维，索引 {self._index_dimension} 维；"
+                    "模型与索引不匹配，请重建索引或改回原模型"
+                )
             hits = self._store.search(self.collection, vector, limit=limit, domain=self.domain)
         except Exception as error:
             self._vector_breaker.record_failure(error)
@@ -363,11 +416,22 @@ class RetrievalService:
         # 候选池取目标条数的数倍，给融合留出纠错空间；接了 rerank 时要喂满候选数。
         candidates = max(limit_k * 4, 20, self.rerank_candidates if self.reranker else 0)
         total_started = time.perf_counter()
+        vector_error: str | None = None
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             vector_future = pool.submit(self._vector_channel, query, candidates)
             bm25_future = pool.submit(self._bm25_channel, query, candidates)
-            vector_hits, vector_ms = vector_future.result()
+            try:
+                vector_hits, vector_ms = vector_future.result()
+            except IndexMismatch:
+                # 模型/索引错位是配置问题，降级只会掩盖故障：直接抛出。
+                raise
+            except Exception as error:  # noqa: BLE001 - Ollama/Qdrant 抖动不该连关键词一起废掉
+                log.warning(
+                    "向量通道失败，本次只用 BM25：%s: %s", error.__class__.__name__, error
+                )
+                vector_error = f"{error.__class__.__name__}: {error}"
+                vector_hits, vector_ms = [], 0.0
             bm25_hits, bm25_ms = bm25_future.result()
 
         vector_rank = {hit["chunk_id"]: index + 1 for index, hit in enumerate(vector_hits)}
@@ -419,34 +483,40 @@ class RetrievalService:
 
         rerank_scores: list[float] | None = None
         rerank_ms = 0.0
+        # 降级信息是累加的：向量通道失败和 rerank 降级可以同时发生，
+        # 早先直接赋值会让后写的分支覆盖之前的说明。
+        degraded: dict = {}
+        if vector_error is not None:
+            degraded["vector"] = "failed"
+            degraded["vector_error"] = vector_error[:200]
         if self.reranker is not None:
             if not self._rerank_breaker.allow():
                 # 熔断期内直接跳过重排，退回 RRF + 两级门槛；标注与失败区分开，
                 # 免得运维以为模型加载出错。
-                degraded = {
+                degraded.update({
                     "rerank": "circuit_open",
                     "reason": f"rerank 连续失败已熔断，约 {self._rerank_breaker.retry_after_seconds():.0f}s 后重试",
-                }
+                })
             else:
                 try:
                     scored = self.reranker.score(query, [item["rerank_text"] for item in prepared])
                     rerank_scores = list(scored.scores)
                     rerank_ms = scored.latency_ms
                     self._rerank_breaker.record_success()
-                    degraded = {
+                    degraded.update({
                         "rerank": f"{scored.provider}:{scored.model}",
                         "rerank_threshold": self.rerank_min_score,
-                    }
+                    })
                 except RerankError as error:
                     # rerank 挂了不能让整个检索挂掉：退回 RRF + 两级门槛，并明确标注降级原因。
                     log.warning("rerank 调用失败，已降级为 RRF + 证据门槛：%s", error)
                     self._rerank_breaker.record_failure(error)
-                    degraded = {"rerank": "failed", "reason": str(error)}
+                    degraded.update({"rerank": "failed", "reason": str(error)})
         else:
-            degraded = {
+            degraded.update({
                 "rerank": "not_configured",
                 "reason": "未接入 rerank 模型，排序仅由 RRF 融合与证据过滤决定",
-            }
+            })
 
         hits: list[RetrievalHit] = []
         if rerank_scores is not None:

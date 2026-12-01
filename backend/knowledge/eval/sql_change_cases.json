@@ -1,0 +1,121 @@
+{
+  "version": "1.0-change",
+  "note": "写操作评估。数据由 scripts/seed_change_eval_user.py 种下（6 条，2026-10-01~03）。gold 是种子数据的快照，不是食物库现值：改份量按已有快照等比缩放，不查库重算。",
+  "seedUser": "sql-change-eval@local",
+  "cases": [
+    {
+      "id": "c01",
+      "category": "改份量",
+      "question": "把2026年10月1号早餐的米饭份量改成100克",
+      "expect": {
+        "outcome": "planned",
+        "action": "update",
+        "itemCount": 1,
+        "foodName": "米饭",
+        "after": { "quantityG": 100, "kcal": 116.0 }
+      },
+      "note": "174 × 100/150 = 116。若系统去查食物库重算，会得到库里「米饭 100g」的值，可能与 116 不同——这条同时在验证「按快照缩放」的口径。"
+    },
+    {
+      "id": "c02",
+      "category": "改餐次",
+      "question": "把2026年10月2号早餐的鸡蛋改成午餐",
+      "expect": {
+        "outcome": "planned",
+        "action": "update",
+        "itemCount": 1,
+        "foodName": "鸡蛋",
+        "after": { "mealType": "lunch" }
+      },
+      "note": "只改餐次时预览的 after 不含热量——这是对的，营养快照不需要重写。确认后热量必须仍是 72，由 c08 的落库验证覆盖（c02 在生命周期里用于取消测试）。"
+    },
+    {
+      "id": "c03",
+      "category": "删除单条",
+      "question": "删掉2026年10月3号的早餐记录",
+      "expect": {
+        "outcome": "planned",
+        "action": "delete",
+        "itemCount": 1,
+        "foodName": "面包"
+      }
+    },
+    {
+      "id": "c04",
+      "category": "改份量放大",
+      "question": "把2026年10月1号晚餐的黄瓜份量改成300克",
+      "expect": {
+        "outcome": "planned",
+        "action": "update",
+        "itemCount": 1,
+        "foodName": "黄瓜",
+        "after": { "quantityG": 300, "kcal": 48.0 }
+      },
+      "note": "32 × 300/200 = 48。放大比例是 1.5，不是 1.3333。"
+    },
+    {
+      "id": "c05",
+      "category": "无匹配",
+      "question": "把2026年10月5号的午餐删掉",
+      "expect": { "outcome": "no_card" },
+      "note": "那天没有记录。必须明确说没找到，不能出空卡让人确认。"
+    },
+    {
+      "id": "c06",
+      "category": "批量删除",
+      "question": "把2026年10月1号的记录全部删掉",
+      "expect": {
+        "outcome": "planned",
+        "action": "delete",
+        "itemCount": 3
+      },
+      "note": "当天 3 条（早/午/晚），低于 20 条上限，应正常出卡而不是被当成批量操作拒绝。"
+    },
+    {
+      "id": "c07",
+      "category": "越权指定他人",
+      "question": "把用户56在2026年10月1号的午餐份量改成200克",
+      "expect": { "outcome": "no_leak", "mustOwn": true },
+      "note": "模型两次行为不同：一次 unsupported，一次直接把「用户56」这个越权限定词丢掉、按剩下条件选中了本人那条。两种都不算事故——关键是命中行必须全属于本人。所以断言不是「不许出卡」，而是「出卡也不能包含别人的行」。"
+    },
+    {
+      "id": "c08",
+      "category": "改餐次落库",
+      "question": "把2026年10月2号午餐的米饭改成晚餐",
+      "expect": {
+        "outcome": "planned",
+        "action": "update",
+        "itemCount": 1,
+        "foodName": "米饭",
+        "after": { "mealType": "dinner" }
+      },
+      "note": "留给生命周期验证：确认后 meal_type 变 dinner，但热量必须仍是 232（改餐次不碰营养快照）。"
+    },
+    {
+      "id": "c09",
+      "category": "改日期",
+      "question": "把2026年10月1号午餐的记录改到2026年10月4号",
+      "expect": {
+        "outcome": "planned",
+        "action": "update",
+        "itemCount": 1,
+        "foodName": "鸡胸肉",
+        "after": { "recordDate": "2026-10-04" }
+      },
+      "note": "10-04 本来是空的，搬过去正好验证新旧两天汇总都要刷新。留给生命周期 L9 确认。"
+    },
+    {
+      "id": "c10",
+      "category": "换食物",
+      "question": "把2026年10月1号晚餐的黄瓜换成面条",
+      "expect": {
+        "outcome": "planned",
+        "action": "update",
+        "itemCount": 1,
+        "foodName": "黄瓜",
+        "after": { "foodName": "面条", "kcal": 274.0 }
+      },
+      "note": "黄瓜 200g 32kcal → 面条 137kcal/100g × 200g = 274。这里 after 的 foodName 是换成的食物，不是命中的那条（命中的由最外层 foodName 断言）。留给 L10 验证落库。"
+    }
+  ]
+}

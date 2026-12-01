@@ -32,3 +32,9 @@ dist/
 # 本地运行输出
 backend/output/
 *.log
+
+# 工作流检查点（含用户饮食信息，不能当普通缓存入库；部署时挂持久卷）
+backend/var/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

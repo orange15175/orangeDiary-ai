@@ -50,6 +50,31 @@ class IntentResult:
         )
 
     @classmethod
+    def from_semantic_dict(cls, item: Mapping[str, object]) -> "IntentResult":
+        """从已规范化的语义结果字典构造。
+
+        `normalize_semantic_batch` 输出的是 dict（一条或多条），不是 dataclass；
+        统一在这里补槽位校验，避免解析层与校验层各写一套。
+        """
+        from app.services.intent_validator import canonicalize_slots
+
+        intent = str(item.get("intent") or "clarification")
+        raw_slots = item.get("slots") if isinstance(item.get("slots"), dict) else {}
+        slots, canonical_missing = canonicalize_slots(intent, raw_slots)
+        model_missing = item.get("missing_slots")
+        missing = tuple(
+            dict.fromkeys([*(model_missing if isinstance(model_missing, (list, tuple)) else ()), *canonical_missing])
+        )
+        return cls(
+            intent=intent,
+            behavior=INTENT_BEHAVIORS.get(intent, "chat"),
+            confidence=float(item.get("confidence") or 0.0),
+            slots=slots,
+            missing_slots=missing,
+            source="semantic",
+        )
+
+    @classmethod
     def from_semantic(cls, semantic) -> "IntentResult":
         """把模型分类结果转换为统一意图结构。"""
         from app.services.intent_validator import canonicalize_slots

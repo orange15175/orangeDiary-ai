@@ -67,12 +67,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="评估结果的 bootstrap 95% 置信区间")
     parser.add_argument("--input", default=str(ROOT / "knowledge" / "eval" / "holdout_ablation.json"))
     parser.add_argument("--split", default="holdout")
+    parser.add_argument(
+        "--domain",
+        default=None,
+        help="取哪个域的逐题明细；不传则用顶层 details（主域，兼容旧结果文件）",
+    )
     parser.add_argument("--iterations", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=20261118, help="固定种子，保证结果可复现")
     args = parser.parse_args()
 
     payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
-    details = payload.get("details", {}).get(args.split)
+    if args.domain:
+        # v4 起结果文件按域分开存：顶层 details 只有主域，拿它算 cooking 的区间会张冠李戴。
+        details = (payload.get("results_by_domain", {}).get(args.domain) or {}).get(
+            args.split, {}
+        ).get("details")
+    else:
+        details = payload.get("details", {}).get(args.split)
     if not details:
         print(f"结果文件里没有 split={args.split} 的逐题明细：{args.input}")
         return 1

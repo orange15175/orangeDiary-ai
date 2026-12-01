@@ -28,3 +28,11 @@ python-multipart==0.0.20
 # 饮食报告 PDF。中文字体用 app/reports/assets/NotoSansSC-Regular.ttf（OFL），
 # 不用 reportlab 内置 CID 字体——那份依赖阅读器的字体支持，导出的报告会串字形。
 reportlab==4.4.4
+
+# ---- LangGraph 饮食任务工作流（AI_DIET_WORKFLOW_ENABLED 灰度）----
+# langgraph 会带 langchain-core 作为传递依赖，仅作图运行时；
+# 业务层不引入 LangChain 的 chain/agent/模型封装，模型调用仍走 model_gateway。
+langgraph==1.2.24
+langgraph-checkpoint==4.3.2
+langgraph-checkpoint-sqlite==3.1.3
+aiosqlite==0.21.0

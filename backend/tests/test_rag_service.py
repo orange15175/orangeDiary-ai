@@ -13,7 +13,7 @@ from pathlib import Path
 from app.rag.circuit import CircuitOpenError
 from app.rag.embedding.ollama import EmbeddingError
 from app.rag.rerank.base import RerankError, RerankScores
-from app.rag.service import RagNotReady, RetrievalService
+from app.rag.service import IndexMismatch, RagNotReady, RetrievalService
 
 
 class FakeBM25:
@@ -325,21 +325,50 @@ class CacheBehaviourTest(unittest.TestCase):
         self.assertEqual(results[0].cache, "miss")
 
 
+class IndexManifestTest(unittest.TestCase):
+    """索引清单与当前配置必须严格绑定：错位要立刻报错，不能静默降质。"""
+
+    def test_model_mismatch_raises_before_search(self):
+        service, _ = build_service(vector_hits=[], bm25_hits=[], payloads={})
+        service._manifest = {"embedding_model": "bge-m3", "embedding_dimension": 1024}
+        service.embedding_model = "text-embedding-3-large"
+        with self.assertRaises(IndexMismatch):
+            service._validate_manifest()
+
+    def test_matching_manifest_records_dimension(self):
+        service, _ = build_service(vector_hits=[], bm25_hits=[], payloads={})
+        service._manifest = {"embedding_model": "bge-m3", "embedding_dimension": 1024}
+        service._validate_manifest()
+        self.assertEqual(service._index_dimension, 1024)
+
+    def test_dimension_mismatch_is_not_degraded(self):
+        """维度对不上属于配置错误：不能退回 BM25 掩盖，必须直接抛出。"""
+        service, _ = build_service(vector_hits=[], bm25_hits=[("a", 9.0)], payloads={"a": payload("a")})
+        service._index_dimension = 1024  # 假向量器只给 3 维
+        with self.assertRaises(IndexMismatch):
+            service.search("蔬菜")
+
+
 class CircuitBreakerInServiceTest(unittest.TestCase):
-    def test_vector_channel_opens_after_repeated_failures(self):
+    def test_vector_channel_failure_degrades_to_bm25_and_opens_breaker(self):
+        """向量通道挂掉不能连 BM25 一起废：结果降级但关键词召回仍然可用。"""
         embedder = ExplodingEmbedder()
         service, _ = build_service(
-            vector_hits=[], bm25_hits=[], payloads={}, embedder=embedder,
-            breaker_failure_threshold=3,
+            vector_hits=[], bm25_hits=[("a", 9.0)], payloads={"a": payload("a")},
+            embedder=embedder, breaker_failure_threshold=3,
         )
         for _ in range(3):
-            with self.assertRaises(EmbeddingError):
-                service.search("蔬菜")
-        with self.assertRaises(CircuitOpenError):
-            service.search("蔬菜")
-        # 熔断后不再打下游：第 4 次调用没有进入 Embedding。
-        self.assertEqual(embedder.calls, 3)
+            outcome = service.search("蔬菜")
+            self.assertEqual(outcome.degraded.get("vector"), "failed")
+            # BM25 强命中仍然能通过证据门槛，不至于整句"没有资料"。
+            self.assertEqual([hit.chunk_id for hit in outcome.hits], ["a"])
         self.assertEqual(service.stats()["breakers"]["vector"]["state"], "open")
+
+        # 熔断后不再打下游：第 4 次调用没有进入 Embedding，但仍走 BM25。
+        outcome = service.search("蔬菜")
+        self.assertEqual(embedder.calls, 3)
+        self.assertEqual(outcome.degraded.get("vector"), "failed")
+        self.assertEqual([hit.chunk_id for hit in outcome.hits], ["a"])
 
     def test_breaker_not_opened_by_insufficient_failures(self):
         embedder = ExplodingEmbedder()
@@ -348,8 +377,10 @@ class CircuitBreakerInServiceTest(unittest.TestCase):
             breaker_failure_threshold=5,
         )
         for _ in range(4):
-            with self.assertRaises(EmbeddingError):
-                service.search("蔬菜")
+            # 失败被降级吸收，调用方不再收到异常；熔断计数照常累加。
+            outcome = service.search("蔬菜")
+            self.assertFalse(outcome.answerable)
+            self.assertEqual(outcome.degraded.get("vector"), "failed")
         self.assertEqual(service.stats()["breakers"]["vector"]["state"], "closed")
 
     def test_rerank_failure_opens_breaker_then_degrades_without_calling_model(self):

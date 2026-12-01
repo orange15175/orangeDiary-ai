@@ -21,7 +21,9 @@ registry.register("mysql.asyncmy", "app.db.asyncmy_dialect", "AsyncmyDialect")
 
 # `/ready` 只认这两个条件：库能查、schema 到了这个版本。改基线时同步改这里，
 # 否则新副本会带着"就绪"状态跑在不兼容的表结构上。
-REQUIRED_SCHEMA_REVISION = "0010"
+# 0013 加了 `ai_conversation_message.data_result`：ORM 的 SELECT 会带上这一列，
+# 停在 0012 的库上每次读历史都会报 Unknown column。
+REQUIRED_SCHEMA_REVISION = "0015"
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
